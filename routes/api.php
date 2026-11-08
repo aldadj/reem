@@ -16,8 +16,8 @@ Route::post('/google-login', [AuthController::class, 'googleLogin']);
 
 Route::get('/videos', [VideoController::class, 'index']); // Flux vidéo
 Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
-Route::get('/users/{id}', [\App\Http\Controllers\Api\UserController::class, 'show']);
-Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById']);
+Route::get('/users/{id}', [\App\Http\Controllers\Api\UserController::class, 'show'])->whereNumber('id');
+Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById'])->whereNumber('id');
 Route::get('/test-video-storage', [VideoController::class, 'testVideoStorage']);
 
 // --- ROUTES PROTÉGÉES (Sanctum) ---
@@ -55,6 +55,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
 
     Route::post('/users/{id}/follow', [\App\Http\Controllers\Api\UserController::class, 'toggleFollow']);
+    Route::get('/users/following', [\App\Http\Controllers\Api\UserController::class, 'following']);
 
     Route::get('/conversations', [ConversationController::class, 'index']);
     Route::get('/conversations/{id}', [ConversationController::class, 'show']);

@@ -6,7 +6,6 @@ use App\Models\Video;
 use App\Models\UserNotification;
 use Illuminate\Http\Request;
 use App\Services\PointService;
-use App\Services\VideoThumbnailService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -17,9 +16,21 @@ class VideoController extends Controller
     // Récupérer le flux de vidéos
     public function index(Request $request)
     {
+        $search = trim((string) $request->query('search', ''));
         $query = Video::with('user')
-            ->withCount(['likes', 'comments'])
-            ->inRandomOrder();
+            ->withCount(['likes', 'comments']);
+
+        if ($search !== '') {
+            $query->where(function ($query) use ($search) {
+                $query->where('title', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhereHas('user', function ($userQuery) use ($search) {
+                        $userQuery->where('name', 'like', "%{$search}%");
+                    });
+            })->orderByDesc('created_at');
+        } else {
+            $query->inRandomOrder();
+        }
 
         if ($request->user()) {
             $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
@@ -30,7 +41,7 @@ class VideoController extends Controller
             }]);
         }
 
-        $videos = $query->paginate(5);
+        $videos = $query->paginate($search !== '' ? 20 : 5);
 
         return response()->json($videos, 200);
     }
@@ -97,15 +108,19 @@ $uploadResult = $cloudinary->uploadApi()->upload(
 );
 
 $videoUrl = $uploadResult['secure_url'];
-                $thumbnailPath = null;
+                $thumbnailUrl = preg_replace(
+                    '/\/video\/upload\//',
+                    '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',
+                    $videoUrl
+                );
+                $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv)$/i', '.jpg', $thumbnailUrl);
 
                 if ($request->file('thumbnail')) {
-                    $thumbnailPath = $request->file('thumbnail')->store('thumbnails', 'public');
-                } else {
-                    $generatedThumbnail = app(VideoThumbnailService::class)->generateFromUploadedFile($request->file('video'));
-                    if ($generatedThumbnail) {
-                        $thumbnailPath = $generatedThumbnail;
-                    }
+                    $thumbnailResult = $cloudinary->uploadApi()->upload(
+                        $request->file('thumbnail')->getRealPath(),
+                        ['resource_type' => 'image', 'folder' => 'reem/thumbnails']
+                    );
+                    $thumbnailUrl = $thumbnailResult['secure_url'];
                 }
 
                 $videoTitle = $title ?: $caption ?: ($validatedData['description'] ?? 'Vidéo sans titre');
@@ -116,7 +131,7 @@ $videoUrl = $uploadResult['secure_url'];
                     'title' => substr($videoTitle, 0, 255),
                     'description' => $videoDescription,
                     'video_path' => $videoUrl,
-                    'thumbnail_path' => $thumbnailPath ? Storage::url($thumbnailPath) : null,
+                    'thumbnail_path' => $thumbnailUrl,
                     'visibility' => $visibility,
                 ]);
 

@@ -9,6 +9,17 @@ use Illuminate\Http\Request;
 
 class UserController extends Controller
 {
+    public function following(Request $request)
+    {
+        return response()->json(
+            $request->user()->following()
+                ->select('users.id', 'users.name', 'users.profile_photo_path')
+                ->orderBy('users.name')
+                ->get(),
+            200,
+        );
+    }
+
     public function show(Request $request, int $id)
     {
         $user = User::findOrFail($id);
