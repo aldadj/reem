@@ -32,12 +32,12 @@ class VideoController extends Controller
             $query->inRandomOrder();
         }
 
-        if ($request->user()) {
+        if ($request->user('sanctum')) {
             $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
-                $query->where('user_id', $request->user()->id);
+                $query->where('user_id', $request->user('sanctum')->id);
             }]);
             $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
-                $query->where('user_id', $request->user()->id);
+                $query->where('user_id', $request->user('sanctum')->id);
             }]);
         }
 
@@ -259,6 +259,8 @@ $videoUrl = $uploadResult['secure_url'];
     {
         $query = Video::withCount(['likes', 'comments'])
             ->where('user_id', $request->user()->id)
+            ->orderByRaw('pinned_at IS NULL')
+            ->orderByDesc('pinned_at')
             ->orderByDesc('created_at');
 
         if ($request->user()) {
@@ -301,14 +303,16 @@ $videoUrl = $uploadResult['secure_url'];
     {
         $query = Video::withCount(['likes', 'comments'])
             ->where('user_id', $id)
+            ->orderByRaw('pinned_at IS NULL')
+            ->orderByDesc('pinned_at')
             ->orderByDesc('created_at');
 
-        if ($request->user()) {
+        if ($request->user('sanctum')) {
             $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
-                $query->where('user_id', $request->user()->id);
+                $query->where('user_id', $request->user('sanctum')->id);
             }]);
             $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
-                $query->where('user_id', $request->user()->id);
+                $query->where('user_id', $request->user('sanctum')->id);
             }]);
         }
 
@@ -316,6 +320,36 @@ $videoUrl = $uploadResult['secure_url'];
 
         return response()->json($videos, 200);
     }
+    // Épingler / désépingler une de ses vidéos (3 maximum)
+    public function togglePin(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+
+        if ($request->user()->id !== $video->user_id) {
+            return response()->json(['message' => 'Non autorisé'], 403);
+        }
+
+        if ($video->pinned_at) {
+            $video->pinned_at = null;
+            $video->save();
+
+            return response()->json(['pinned' => false, 'pinned_at' => null], 200);
+        }
+
+        $pinnedCount = Video::where('user_id', $video->user_id)
+            ->whereNotNull('pinned_at')
+            ->count();
+
+        if ($pinnedCount >= 3) {
+            return response()->json(['message' => 'Vous pouvez épingler 3 vidéos maximum.'], 422);
+        }
+
+        $video->pinned_at = now();
+        $video->save();
+
+        return response()->json(['pinned' => true, 'pinned_at' => $video->pinned_at], 200);
+    }
+
 //temporaire
 public function testVideoStorage()
 {

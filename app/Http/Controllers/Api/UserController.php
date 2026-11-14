@@ -23,7 +23,8 @@ class UserController extends Controller
     public function show(Request $request, int $id)
     {
         $user = User::findOrFail($id);
-        $currentUser = $request->user();
+        // Fonctionne avec ou sans middleware auth:sanctum sur la route
+        $currentUser = $request->user('sanctum');
         $isFollowing = false;
 
         if ($currentUser) {
