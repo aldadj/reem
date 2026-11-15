@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Models\UserNotification;
 use App\Models\Video;
 use Illuminate\Http\Request;
 
@@ -40,6 +41,9 @@ class UserController extends Controller
             'id' => $user->id,
             'name' => $user->name,
             'email' => $user->email,
+            'username' => $user->username,
+            'bio' => $user->bio,
+            'website' => $user->website,
             'profile_photo_path' => $user->profile_photo_path,
             'videos_count' => $user->videos()->count(),
             'followers_count' => $user->followers()->count(),
@@ -66,11 +70,43 @@ class UserController extends Controller
         } else {
             $user->following()->attach($target->id);
             $isFollowing = true;
+
+            UserNotification::create([
+                'user_id' => $target->id,
+                'actor_id' => $user->id,
+                'type' => 'follow',
+                'subject_type' => 'user',
+                'subject_id' => $user->id,
+                'message' => "{$user->name} a commencé à vous suivre.",
+                'data' => json_encode(['user_id' => $user->id]),
+            ]);
         }
 
         return response()->json([
             'following' => $isFollowing,
             'followers_count' => $target->followers()->count(),
         ], 200);
+    }
+
+    // Recherche de personnes (nom ou @nom d'utilisateur) pour écrire un message
+    public function search(Request $request)
+    {
+        $term = trim((string) $request->query('q', ''));
+
+        if (mb_strlen($term) < 2) {
+            return response()->json([], 200);
+        }
+
+        $users = User::where('id', '!=', $request->user()->id)
+            ->where(function ($query) use ($term) {
+                $query->where('name', 'like', "%{$term}%")
+                    ->orWhere('username', 'like', "%{$term}%");
+            })
+            ->select('id', 'name', 'username', 'profile_photo_path')
+            ->orderBy('name')
+            ->limit(20)
+            ->get();
+
+        return response()->json($users, 200);
     }
 }

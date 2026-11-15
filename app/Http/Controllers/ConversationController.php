@@ -85,4 +85,24 @@ class ConversationController extends Controller
 
         return response()->json($message->load('sender'), 201);
     }
+
+    // Supprime la discussion pour l'utilisateur (l'autre personne la garde).
+    // Quand plus personne n'y participe, elle est effacée définitivement.
+    public function destroy(Request $request, int $id)
+    {
+        $conversation = Conversation::where('id', $id)
+            ->whereHas('participants', function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            })
+            ->firstOrFail();
+
+        $conversation->participants()->detach($request->user()->id);
+
+        if ($conversation->participants()->count() === 0) {
+            $conversation->messages()->delete();
+            $conversation->delete();
+        }
+
+        return response()->json(['message' => 'Discussion supprimée'], 200);
+    }
 }

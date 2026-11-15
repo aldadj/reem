@@ -5,6 +5,15 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use Illuminate\Http\Request;
+use App\Models\Comment;
+use App\Models\CommentLike;
+use App\Models\Conversation;
+use App\Models\Favorite;
+use App\Models\Like;
+use App\Models\Message;
+use App\Models\UserNotification;
+use App\Models\Video;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -20,16 +29,18 @@ class AuthController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:8',
-            'profile_photo' => 'nullable|image|max:2048',
+            'profile_photo' => 'nullable|image|max:5120',
         ]);
 
-        $path = $request->file('profile_photo') ? $request->file('profile_photo')->store('profiles', 'public') : null;
+        $photoUrl = $request->file('profile_photo')
+            ? $this->storeProfilePhoto($request->file('profile_photo'))
+            : null;
 
         $user = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
-            'profile_photo_path' => $path ? Storage::url($path) : null,
+            'profile_photo_path' => $photoUrl,
         ]);
 
         $token = $user->createToken('auth_token')->plainTextToken;
@@ -64,24 +75,43 @@ class AuthController extends Controller
         ]);
     }
 
+    // Envoie une photo de profil (Cloudinary, sinon disque local en secours)
+    private function storeProfilePhoto($file): string
+    {
+        try {
+            $cloudinary = new \Cloudinary\Cloudinary();
+            $result = $cloudinary->uploadApi()->upload($file->getRealPath(), [
+                'resource_type' => 'image',
+                'folder' => 'reem/profiles',
+            ]);
+
+            return $result['secure_url'];
+        } catch (\Throwable $e) {
+            $path = $file->store('profiles', 'public');
+
+            return Storage::url($path);
+        }
+    }
+
+    // Supprime l'ancien fichier seulement s'il est stocké sur notre disque
+    private function forgetLocalPhoto(?string $photoPath): void
+    {
+        if ($photoPath && str_starts_with($photoPath, Storage::url(''))) {
+            Storage::disk('public')->delete(str_replace(Storage::url(''), '', $photoPath));
+        }
+    }
+
     // Mise à jour de la photo de profil
     public function updateProfile(Request $request)
     {
         $request->validate([
-            'profile_photo' => 'required|image|max:2048',
+            'profile_photo' => 'required|image|max:5120',
         ]);
 
         $user = $request->user();
+        $this->forgetLocalPhoto($user->profile_photo_path);
 
-        // Supprimer l'ancienne photo du stockage si elle existe
-        if ($user->profile_photo_path) {
-            // On extrait le chemin relatif à partir de l'URL
-            $oldPath = str_replace(Storage::url(''), '', $user->profile_photo_path);
-            Storage::disk('public')->delete($oldPath);
-        }
-
-        $path = $request->file('profile_photo')->store('profiles', 'public');
-        $user->profile_photo_path = Storage::url($path);
+        $user->profile_photo_path = $this->storeProfilePhoto($request->file('profile_photo'));
         $user->save();
 
         return response()->json([
@@ -95,12 +125,9 @@ class AuthController extends Controller
     {
         $user = $request->user();
 
-        if ($user->profile_photo_path) {
-            $oldPath = str_replace(Storage::url(''), '', $user->profile_photo_path);
-            Storage::disk('public')->delete($oldPath);
-            $user->profile_photo_path = null;
-            $user->save();
-        }
+        $this->forgetLocalPhoto($user->profile_photo_path);
+        $user->profile_photo_path = null;
+        $user->save();
 
         return response()->json([
             'message' => 'Photo de profil supprimée',
@@ -108,28 +135,134 @@ class AuthController extends Controller
         ]);
     }
 
+    // Nom, nom d'utilisateur, bio, site web
     public function updateProfileInfo(Request $request)
     {
+        $user = $request->user();
+
         $request->validate([
             'name' => 'nullable|string|max:255',
+            'username' => [
+                'nullable',
+                'string',
+                'min:3',
+                'max:30',
+                'regex:/^[A-Za-z0-9_.]+$/',
+                'unique:users,username,' . $user->id,
+            ],
+            'bio' => 'nullable|string|max:300',
+            'website' => 'nullable|url|max:255',
+        ], [
+            'username.regex' => 'Le nom d\'utilisateur ne peut contenir que des lettres, chiffres, points et tirets bas.',
+            'username.unique' => 'Ce nom d\'utilisateur est déjà pris.',
+            'website.url' => 'Le lien du site web n\'est pas valide (ex. https://exemple.com).',
         ]);
-
-        $user = $request->user();
-        $updated = false;
 
         if ($request->filled('name')) {
             $user->name = $request->name;
-            $updated = true;
         }
 
-        if ($updated) {
-            $user->save();
+        // Ces champs peuvent être vidés : une chaîne vide devient null
+        foreach (['username', 'bio', 'website'] as $field) {
+            if ($request->has($field)) {
+                $value = trim((string) $request->input($field));
+                $user->{$field} = $value === '' ? null : $value;
+            }
         }
+
+        $user->save();
 
         return response()->json([
             'message' => 'Profil mis à jour avec succès',
             'user' => $user,
         ]);
+    }
+
+    // Changement de mot de passe
+    public function changePassword(Request $request)
+    {
+        $user = $request->user();
+
+        $request->validate([
+            'password' => 'required|string|min:8|confirmed',
+        ], [
+            'password.confirmed' => 'Les deux mots de passe ne correspondent pas.',
+            'password.min' => 'Le nouveau mot de passe doit contenir au moins 8 caractères.',
+        ]);
+
+        // Les comptes créés avec Google n'ont pas de mot de passe connu : pas d'ancien mot de passe demandé
+        if (!$user->signed_up_with_google) {
+            $request->validate(['current_password' => 'required|string']);
+
+            if (!Hash::check($request->current_password, $user->password)) {
+                return response()->json(['message' => 'Le mot de passe actuel est incorrect.'], 422);
+            }
+        }
+
+        $user->password = $request->password;
+        $user->signed_up_with_google = false;
+        $user->save();
+
+        // On garde la session actuelle, on déconnecte les autres appareils
+        $currentTokenId = $user->currentAccessToken()?->id;
+        $user->tokens()->when($currentTokenId, fn ($query) => $query->where('id', '!=', $currentTokenId))->delete();
+
+        return response()->json(['message' => 'Mot de passe modifié avec succès.']);
+    }
+
+    // Suppression définitive du compte
+    public function deleteAccount(Request $request)
+    {
+        $user = $request->user();
+
+        $request->validate([
+            'confirmation' => 'required|in:SUPPRIMER',
+        ], [
+            'confirmation.in' => 'Tapez SUPPRIMER pour confirmer.',
+        ]);
+
+        if (!$user->signed_up_with_google) {
+            $request->validate(['password' => 'required|string']);
+
+            if (!Hash::check($request->password, $user->password)) {
+                return response()->json(['message' => 'Mot de passe incorrect.'], 422);
+            }
+        }
+
+        DB::transaction(function () use ($user) {
+            $this->forgetLocalPhoto($user->profile_photo_path);
+
+            // Contenus liés à ses vidéos
+            $videoIds = Video::where('user_id', $user->id)->pluck('id');
+            Comment::whereIn('video_id', $videoIds)->delete();
+            Like::whereIn('video_id', $videoIds)->delete();
+            Favorite::whereIn('video_id', $videoIds)->delete();
+            Video::where('user_id', $user->id)->delete();
+
+            // Ses propres interactions sur les vidéos des autres
+            CommentLike::where('user_id', $user->id)->delete();
+            Like::where('user_id', $user->id)->delete();
+            Favorite::where('user_id', $user->id)->delete();
+            Comment::where('user_id', $user->id)->delete();
+
+            UserNotification::where('user_id', $user->id)->orWhere('actor_id', $user->id)->delete();
+
+            $user->following()->detach();
+            $user->followers()->detach();
+
+            // Messagerie
+            $user->conversations()->detach();
+            Message::where('sender_id', $user->id)->delete();
+            Conversation::doesntHave('participants')->each(function ($conversation) {
+                $conversation->messages()->delete();
+                $conversation->delete();
+            });
+
+            $user->tokens()->delete();
+            $user->delete();
+        });
+
+        return response()->json(['message' => 'Compte supprimé.']);
     }
 
     public function googleLogin(Request $request)
@@ -179,6 +312,7 @@ class AuthController extends Controller
                 'email' => $email,
                 'password' => Hash::make(Str::random(32)),
                 'profile_photo_path' => $payload['picture'] ?? null,
+                'signed_up_with_google' => true,
             ]);
         } elseif (! $user->profile_photo_path && ! empty($payload['picture'])) {
             $user->profile_photo_path = $payload['picture'];

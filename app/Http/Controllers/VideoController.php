@@ -320,6 +320,34 @@ $videoUrl = $uploadResult['secure_url'];
 
         return response()->json($videos, 200);
     }
+    // Une vidéo précise (ouverte depuis une notification)
+    public function show(Request $request, int $id)
+    {
+        $user = $request->user('sanctum');
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            ->where('id', $id);
+
+        if ($user) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($user) {
+                $query->where('user_id', $user->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($user) {
+                $query->where('user_id', $user->id);
+            }]);
+        }
+
+        $video = $query->firstOrFail();
+
+        // Une vidéo privée n'est visible que par son auteur
+        if ($video->visibility === 'private' && (!$user || $user->id !== $video->user_id)) {
+            return response()->json(['message' => 'Vidéo introuvable'], 404);
+        }
+
+        return response()->json($video, 200);
+    }
+
     // Épingler / désépingler une de ses vidéos (3 maximum)
     public function togglePin(Request $request, int $id)
     {

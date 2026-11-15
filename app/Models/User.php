@@ -20,7 +20,16 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
-    protected $fillable = ['name', 'email', 'password', 'profile_photo_path'];
+    protected $fillable = [
+        'name',
+        'email',
+        'password',
+        'profile_photo_path',
+        'username',
+        'bio',
+        'website',
+        'signed_up_with_google',
+    ];
     protected $hidden = ['password', 'remember_token'];
 
     /**
@@ -32,6 +41,7 @@ class User extends Authenticatable
     {
         return [
             'email_verified_at' => 'datetime',
+            'signed_up_with_google' => 'boolean',
             'password' => 'hashed',
         ];
     }
