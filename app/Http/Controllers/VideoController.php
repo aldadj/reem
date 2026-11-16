@@ -17,8 +17,17 @@ class VideoController extends Controller
     public function index(Request $request)
     {
         $search = trim((string) $request->query('search', ''));
+        $viewer = $request->user('sanctum');
+
         $query = Video::with('user')
-            ->withCount(['likes', 'comments']);
+            ->withCount(['likes', 'comments'])
+            // Les vidéos privées / réservées aux amis n'apparaissent pas dans le fil public
+            ->where(function ($visibility) use ($viewer) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+                if ($viewer) {
+                    $visibility->orWhere('user_id', $viewer->id);
+                }
+            });
 
         if ($search !== '') {
             $query->where(function ($query) use ($search) {
@@ -28,6 +37,9 @@ class VideoController extends Controller
                         $userQuery->where('name', 'like', "%{$search}%");
                     });
             })->orderByDesc('created_at');
+        } elseif ($request->query('order') === 'recent') {
+            // Communauté : les plus récentes d'abord
+            $query->orderByDesc('created_at');
         } else {
             $query->inRandomOrder();
         }
@@ -41,7 +53,9 @@ class VideoController extends Controller
             }]);
         }
 
-        $videos = $query->paginate($search !== '' ? 20 : 5);
+        $defaultPerPage = $search !== '' ? 20 : 5;
+        $perPage = max(1, min((int) $request->query('per_page', $defaultPerPage), 50));
+        $videos = $query->paginate($perPage);
 
         return response()->json($videos, 200);
     }
@@ -52,11 +66,14 @@ class VideoController extends Controller
             return response()->json(['message' => 'Non authentifié'], 401);
         }
 
-        $followedIds = $request->user()->following()->pluck('users.id');
+        // Amis : les personnes que je suis ET qui me suivent aussi
+        $followingIds = $request->user()->following()->pluck('users.id');
+        $followerIds = $request->user()->followers()->pluck('users.id');
+        $friendIds = $followingIds->intersect($followerIds)->values();
 
         $query = Video::with('user')
             ->withCount(['likes', 'comments'])
-            ->whereIn('user_id', $followedIds)
+            ->whereIn('user_id', $friendIds)
             ->where(function ($query) {
                 $query->where('visibility', 'public')->orWhere('visibility', 'friends');
             })
@@ -69,7 +86,7 @@ class VideoController extends Controller
             $query->where('user_id', $request->user()->id);
         }]);
 
-        $videos = $query->paginate(10);
+        $videos = $query->paginate(30);
 
         return response()->json($videos, 200);
     }
@@ -83,7 +100,7 @@ class VideoController extends Controller
             }
 
             $validatedData = $request->validate([
-                'video' => 'required|file|mimes:mp4,mov,avi,mkv|mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,application/octet-stream|max:102400',
+                'video' => 'required|file|mimes:mp4,mov,avi,mkv,webm|mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,application/octet-stream|max:102400',
                 'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
                 'title' => 'nullable|string|max:255',
                 'description' => 'nullable|string|max:2000',
@@ -113,7 +130,7 @@ $videoUrl = $uploadResult['secure_url'];
                     '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',
                     $videoUrl
                 );
-                $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv)$/i', '.jpg', $thumbnailUrl);
+                $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg', $thumbnailUrl);
 
                 if ($request->file('thumbnail')) {
                     $thumbnailResult = $cloudinary->uploadApi()->upload(
@@ -301,8 +318,25 @@ $videoUrl = $uploadResult['secure_url'];
 
     public function userVideosById(Request $request, int $id)
     {
+        $viewer = $request->user('sanctum');
+
         $query = Video::withCount(['likes', 'comments'])
             ->where('user_id', $id)
+            ->where(function ($visibility) use ($viewer, $id) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+
+                if ($viewer && $viewer->id === $id) {
+                    // Sur son propre profil, on voit tout
+                    $visibility->orWhereIn('visibility', ['friends', 'private']);
+                } elseif ($viewer) {
+                    // Les amis (abonnement réciproque) voient aussi les vidéos « amis »
+                    $isFriend = $viewer->following()->where('users.id', $id)->exists()
+                        && $viewer->followers()->where('users.id', $id)->exists();
+                    if ($isFriend) {
+                        $visibility->orWhere('visibility', 'friends');
+                    }
+                }
+            })
             ->orderByRaw('pinned_at IS NULL')
             ->orderByDesc('pinned_at')
             ->orderByDesc('created_at');
