@@ -109,4 +109,36 @@ class UserController extends Controller
 
         return response()->json($users, 200);
     }
+
+    // Amis = personnes que je suis ET qui me suivent aussi.
+    // Triés : les plus récemment contactés dans la messagerie d'abord.
+    public function friends(Request $request)
+    {
+        $user = $request->user();
+
+        $friendIds = $user->following()->pluck('users.id')
+            ->intersect($user->followers()->pluck('users.id'))
+            ->values();
+
+        $friends = User::whereIn('id', $friendIds)
+            ->select('id', 'name', 'username', 'profile_photo_path')
+            ->get();
+
+        $lastContact = [];
+        foreach ($user->conversations()->with('participants:id')->get() as $conversation) {
+            foreach ($conversation->participants as $participant) {
+                if ($participant->id !== $user->id) {
+                    $lastContact[$participant->id] = max(
+                        $lastContact[$participant->id] ?? 0,
+                        $conversation->updated_at?->timestamp ?? 0
+                    );
+                }
+            }
+        }
+
+        return response()->json(
+            $friends->sortByDesc(fn ($friend) => $lastContact[$friend->id] ?? 0)->values()->all(),
+            200
+        );
+    }
 }

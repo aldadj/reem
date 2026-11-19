@@ -382,6 +382,29 @@ $videoUrl = $uploadResult['secure_url'];
         return response()->json($video, 200);
     }
 
+    // Signaler une vidéo (une fois par personne et par vidéo)
+    public function report(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+        $user = $request->user();
+
+        if ($video->user_id === $user->id) {
+            return response()->json(['message' => 'Tu ne peux pas signaler ta propre vidéo.'], 422);
+        }
+
+        $data = $request->validate([
+            'reason' => 'required|string|in:spam,inappropriate,violence,hate,misinformation,other',
+            'details' => 'nullable|string|max:500',
+        ]);
+
+        \App\Models\VideoReport::updateOrCreate(
+            ['reporter_id' => $user->id, 'video_id' => $video->id],
+            ['reason' => $data['reason'], 'details' => $data['details'] ?? null, 'status' => 'pending']
+        );
+
+        return response()->json(['message' => 'Merci, ton signalement a été envoyé.'], 201);
+    }
+
     // Épingler / désépingler une de ses vidéos (3 maximum)
     public function togglePin(Request $request, int $id)
     {

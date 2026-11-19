@@ -51,6 +51,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/users/search', [UserController::class, 'search']);
     Route::post('/users/{id}/follow', [UserController::class, 'toggleFollow']);
     Route::get('/users/following', [UserController::class, 'following']);
+    Route::get('/users/friends', [UserController::class, 'friends']);
 
     // Mes vidéos et mes vidéos aimées (profil)
     Route::get('/user/videos', [VideoController::class, 'userVideos']);
@@ -62,6 +63,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/videos/{id}', [VideoController::class, 'destroy']);
     Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike']);
     Route::post('/videos/{id}/pin', [VideoController::class, 'togglePin']);
+    Route::post('/videos/{id}/report', [VideoController::class, 'report'])->middleware('throttle:20,1');
     Route::post('/comments/{id}/like', [CommentController::class, 'toggleLike']);
     Route::post('/videos/{id}/favorite', [VideoController::class, 'toggleFavorite']);
     Route::post('/videos/{videoId}/comments', [CommentController::class, 'store']);
