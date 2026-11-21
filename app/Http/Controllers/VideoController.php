@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\AnnotatesVideos;
 use App\Models\Video;
 use App\Models\UserNotification;
 use Illuminate\Http\Request;
@@ -13,6 +14,8 @@ use Cloudinary\Cloudinary;
 
 class VideoController extends Controller
 {
+    use AnnotatesVideos;
+
     // Récupérer le flux de vidéos
     public function index(Request $request)
     {
@@ -57,6 +60,8 @@ class VideoController extends Controller
         $perPage = max(1, min((int) $request->query('per_page', $defaultPerPage), 50));
         $videos = $query->paginate($perPage);
 
+        $this->annotateFollowState($videos, $request->user('sanctum'));
+
         return response()->json($videos, 200);
     }
 
@@ -87,6 +92,42 @@ class VideoController extends Controller
         }]);
 
         $videos = $query->paginate(30);
+
+        $this->annotateFollowState($videos, $request->user());
+
+        return response()->json($videos, 200);
+    }
+
+    // Suivis : uniquement les vidéos des personnes que je suis
+    public function following(Request $request)
+    {
+        $user = $request->user();
+
+        $followingIds = $user->following()->pluck('users.id');
+        $friendIds = $followingIds->intersect($user->followers()->pluck('users.id'))->values();
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            ->whereIn('user_id', $followingIds)
+            ->where(function ($visibility) use ($friendIds) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+                // Les vidéos « amis » ne sont visibles que par les amis réciproques
+                $visibility->orWhere(function ($friends) use ($friendIds) {
+                    $friends->where('visibility', 'friends')->whereIn('user_id', $friendIds);
+                });
+            })
+            ->orderByDesc('created_at');
+
+        $query->withExists(['likes as liked_by_user' => function ($query) use ($user) {
+            $query->where('user_id', $user->id);
+        }]);
+        $query->withExists(['favorites as favorited_by_user' => function ($query) use ($user) {
+            $query->where('user_id', $user->id);
+        }]);
+
+        $videos = $query->paginate(30);
+
+        $this->annotateFollowState($videos, $user);
 
         return response()->json($videos, 200);
     }
@@ -291,6 +332,8 @@ $videoUrl = $uploadResult['secure_url'];
 
         $videos = $query->get();
 
+        $this->annotateFollowState($videos, $request->user());
+
         return response()->json($videos, 200);
     }
 
@@ -312,6 +355,8 @@ $videoUrl = $uploadResult['secure_url'];
         }
 
         $videos = $query->get();
+
+        $this->annotateFollowState($videos, $request->user());
 
         return response()->json($videos, 200);
     }
@@ -352,6 +397,8 @@ $videoUrl = $uploadResult['secure_url'];
 
         $videos = $query->get();
 
+        $this->annotateFollowState($videos, $request->user('sanctum'));
+
         return response()->json($videos, 200);
     }
     // Une vidéo précise (ouverte depuis une notification)
@@ -378,6 +425,8 @@ $videoUrl = $uploadResult['secure_url'];
         if ($video->visibility === 'private' && (!$user || $user->id !== $video->user_id)) {
             return response()->json(['message' => 'Vidéo introuvable'], 404);
         }
+
+        $this->annotateFollowState($video, $user);
 
         return response()->json($video, 200);
     }

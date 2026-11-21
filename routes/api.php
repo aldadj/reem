@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\UserPointController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\VideoController;
 use App\Http\Controllers\CommentController;
+use App\Http\Controllers\SearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\NotificationController;
 
@@ -30,6 +31,8 @@ Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
 Route::get('/users/{id}', [UserController::class, 'show'])->whereNumber('id');
 Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById'])->whereNumber('id');
 Route::get('/videos/{id}', [VideoController::class, 'show'])->whereNumber('id');
+Route::get('/search', [SearchController::class, 'index'])->middleware('throttle:60,1');
+Route::get('/search/suggestions', [SearchController::class, 'suggestions'])->middleware('throttle:60,1');
 
 // Consultation des Opportunités et des Cours
 Route::get('/opportunities', [OpportunityController::class, 'index']);
@@ -59,6 +62,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Interactions Vidéos
     Route::get('/videos/friends', [VideoController::class, 'friends']);
+    Route::get('/videos/following', [VideoController::class, 'following']);
     Route::post('/videos', [VideoController::class, 'store']);
     Route::delete('/videos/{id}', [VideoController::class, 'destroy']);
     Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike']);

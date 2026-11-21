@@ -27,9 +27,12 @@ class UserController extends Controller
         // Fonctionne avec ou sans middleware auth:sanctum sur la route
         $currentUser = $request->user('sanctum');
         $isFollowing = false;
+        $followsMe = false;
 
         if ($currentUser) {
             $isFollowing = $currentUser->following()->where('following_id', $user->id)->exists();
+            // Cette personne me suit-elle ? (« Suivre en retour » / « Amis »)
+            $followsMe = $user->following()->where('following_id', $currentUser->id)->exists();
         }
 
         $totalLikesCount = Video::where('user_id', $user->id)
@@ -40,7 +43,6 @@ class UserController extends Controller
         return response()->json([
             'id' => $user->id,
             'name' => $user->name,
-            'email' => $user->email,
             'username' => $user->username,
             'bio' => $user->bio,
             'website' => $user->website,
@@ -50,7 +52,8 @@ class UserController extends Controller
             'following_count' => $user->following()->count(),
             'total_likes_count' => $totalLikesCount,
             'is_following' => $isFollowing,
-        ], 200);
+            'follows_me' => $followsMe,
+        ] + ($currentUser && $currentUser->id === $user->id ? ['email' => $user->email] : []), 200);
     }
 
     public function toggleFollow(Request $request, int $id)
@@ -84,6 +87,7 @@ class UserController extends Controller
 
         return response()->json([
             'following' => $isFollowing,
+            'follows_me' => $target->following()->where('following_id', $user->id)->exists(),
             'followers_count' => $target->followers()->count(),
         ], 200);
     }
