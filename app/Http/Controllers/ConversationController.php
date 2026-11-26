@@ -6,6 +6,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Http\Request;
+use App\Models\MessageReaction;
 
 class ConversationController extends Controller
 {
@@ -24,10 +25,10 @@ class ConversationController extends Controller
 
         return response()->json($conversations, 200);
     }
-
+    
     public function show(Request $request, int $id)
     {
-        $conversation = Conversation::with(['participants', 'messages.sender'])
+        $conversation = Conversation::with(['participants', 'messages.sender', 'messages.replyTo.sender', 'messages.reactions'])
             ->where('id', $id)
             ->whereHas('participants', function ($query) use ($request) {
                 $query->where('user_id', $request->user()->id);
@@ -73,17 +74,26 @@ class ConversationController extends Controller
 
         $request->validate([
             'body' => 'required|string',
+            'reply_to_id' => 'nullable|integer',
         ]);
-
+        
+        $replyToId = null;
+        if ($request->filled('reply_to_id')) {
+            $replyToId = Message::where('conversation_id', $conversation->id)
+                ->where('id', $request->input('reply_to_id'))
+                ->value('id');
+        }
         $message = Message::create([
             'conversation_id' => $conversation->id,
             'sender_id' => $request->user()->id,
             'body' => $request->input('body'),
+            'reply_to_id' => $replyToId,
         ]);
 
         $conversation->touch();
 
-        return response()->json($message->load('sender'), 201);
+        return response()->json($message->load('sender', 'replyTo.sender', 'reactions'), 201);
+
     }
 
     // Supprime la discussion pour l'utilisateur (l'autre personne la garde).
@@ -105,4 +115,46 @@ class ConversationController extends Controller
 
         return response()->json(['message' => 'Discussion supprimée'], 200);
     }
+
+    // Supprimer un de ses messages (pour tout le monde)
+public function destroyMessage(Request $request, int $id)
+{
+    $message = Message::where('id', $id)->where('sender_id', $request->user()->id)->firstOrFail();
+
+    MessageReaction::where('message_id', $message->id)->delete();
+    $message->forceFill(['body' => '', 'deleted_at' => now()])->save();
+
+    return response()->json(['id' => $message->id, 'deleted_at' => $message->deleted_at], 200);
+}
+
+// Réagir avec un emoji (re-toucher le même emoji retire la réaction)
+public function react(Request $request, int $id)
+{
+    $data = $request->validate(['emoji' => 'required|string|max:16']);
+    $userId = $request->user()->id;
+
+    $message = Message::whereHas('conversation.participants', function ($query) use ($userId) {
+        $query->where('users.id', $userId);
+    })->findOrFail($id);
+
+    if ($message->deleted_at) {
+        return response()->json(['message' => 'Ce message a été supprimé.'], 422);
+    }
+
+    $existing = MessageReaction::where('message_id', $message->id)->where('user_id', $userId)->first();
+    if ($existing && $existing->emoji === $data['emoji']) {
+        $existing->delete();
+    } else {
+        MessageReaction::updateOrCreate(
+            ['message_id' => $message->id, 'user_id' => $userId],
+            ['emoji' => $data['emoji']]
+        );
+    }
+
+    return response()->json(
+        MessageReaction::where('message_id', $message->id)->get(['id', 'message_id', 'user_id', 'emoji']),
+        200
+    );
+}
+
 }

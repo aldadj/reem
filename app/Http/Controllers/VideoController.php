@@ -147,6 +147,11 @@ class VideoController extends Controller
                 'description' => 'nullable|string|max:2000',
                 'caption' => 'nullable|string|max:2000',
                 'visibility' => 'nullable|string|in:public,friends,private',
+                // Découpe demandée par le client web/ordinateur (en secondes)
+                'trim_start' => 'nullable|numeric|min:0',
+                'trim_end' => 'nullable|numeric|gt:trim_start',
+                // Filtre demandé par le client web/ordinateur
+                'filter' => 'nullable|string|in:none,vintage,gray,sepia,cold,warm',
             ]);
 
             $caption = $request->input('caption', $request->input('description', $request->input('title')));
@@ -157,15 +162,42 @@ class VideoController extends Controller
             if ($request->hasFile('video') && $request->file('video')->isValid()) {
                 $cloudinary = new Cloudinary();
 
+$uploadOptions = [
+    'resource_type' => 'video',
+    'folder' => 'reem/videos',
+];
+
+// Découpe côté serveur (web/ordinateur) : Cloudinary ne garde que la partie choisie
+if ($request->filled('trim_end')) {
+    $uploadOptions['transformation'] = [[
+        'start_offset' => round((float) $request->input('trim_start', 0), 2),
+        'end_offset' => round((float) $request->input('trim_end'), 2),
+    ]];
+}
+
 $uploadResult = $cloudinary->uploadApi()->upload(
     $request->file('video')->getRealPath(),
-    [
-        'resource_type' => 'video',
-        'folder' => 'reem/videos',
-    ]
+    $uploadOptions
 );
 
 $videoUrl = $uploadResult['secure_url'];
+
+// Filtre (web/ordinateur) : transformation Cloudinary appliquée à la lecture de la vidéo
+$filterTransformations = [
+    'vintage' => 'e_sepia:60/e_vignette:30',
+    'gray'    => 'e_grayscale',
+    'sepia'   => 'e_sepia:80',
+    'cold'    => 'e_colorize:25,co_rgb:3b82f6',
+    'warm'    => 'e_colorize:25,co_rgb:f97316',
+];
+$selectedFilter = $request->input('filter');
+if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
+    $videoUrl = str_replace(
+        '/video/upload/',
+        '/video/upload/' . $filterTransformations[$selectedFilter] . '/',
+        $videoUrl
+    );
+}
                 $thumbnailUrl = preg_replace(
                     '/\/video\/upload\//',
                     '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',

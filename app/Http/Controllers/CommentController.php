@@ -123,4 +123,23 @@ class CommentController extends Controller
             'likes_count' => CommentLike::where('comment_id', $comment->id)->count(),
         ], 200);
     }
+
+    // Supprimer un commentaire : son auteur, ou le propriétaire de la vidéo
+public function destroy(Request $request, int $id)
+{
+    $comment = Comment::with('video:id,user_id')->findOrFail($id);
+    $user = $request->user();
+
+    $isAuthor = $comment->user_id === $user->id;
+    $isVideoOwner = $comment->video && $comment->video->user_id === $user->id;
+    if (!$isAuthor && !$isVideoOwner) {
+        return response()->json(['message' => 'Non autorisé'], 403);
+    }
+
+    Comment::where('parent_id', $comment->id)->delete();
+    $comment->delete();
+
+    return response()->json(['message' => 'Commentaire supprimé'], 200);
+}
+
 }

@@ -12,6 +12,8 @@ use App\Http\Controllers\CommentController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\NotificationController;
+use App\Http\Controllers\StoryController;
+
 
 /*
 |--------------------------------------------------------------------------
@@ -43,7 +45,15 @@ Route::get('/courses/{course}', [CourseController::class, 'show']);
 
 // --- ROUTES PROTÉGÉES (Sanctum) ---
 Route::middleware('auth:sanctum')->group(function () {
-    
+    Route::delete('/comments/{id}', [CommentController::class, 'destroy'])->whereNumber('id');
+    Route::delete('/messages/{id}', [ConversationController::class, 'destroyMessage'])->whereNumber('id');
+    Route::post('/messages/{id}/reactions', [ConversationController::class, 'react'])->whereNumber('id');
+
+    Route::get('/stories', [StoryController::class, 'index']);
+    Route::post('/stories', [StoryController::class, 'store'])->middleware('throttle:30,60');
+    Route::delete('/stories/{id}', [StoryController::class, 'destroy'])->whereNumber('id');
+    Route::post('/stories/{id}/view', [StoryController::class, 'view'])->whereNumber('id');
+    Route::get('/stories/{id}/viewers', [StoryController::class, 'viewers'])->whereNumber('id');
     // Gestion Profil
     Route::get('/user', function (Request $request) { return $request->user(); });
     Route::post('/user/profile-photo', [AuthController::class, 'updateProfile']);
