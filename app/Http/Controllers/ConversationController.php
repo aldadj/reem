@@ -45,7 +45,7 @@ class ConversationController extends Controller
         ]);
 
         $currentUserId = $request->user()->id;
-        $otherUserId = $request->input('other_user_id');
+        $otherUserId = (int) $request->input('other_user_id');
 
         if ($otherUserId === $currentUserId) {
             return response()->json(['message' => 'Vous ne pouvez pas démarrer une conversation avec vous-même.'], 422);

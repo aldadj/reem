@@ -63,7 +63,7 @@ class StoryController extends Controller
     public function store(Request $request)
     {
         $request->validate([
-            'media' => 'required|file|mimes:jpg,jpeg,png,webp,mp4,mov,webm|max:51200',
+            'media' => 'required|file|mimes:jpg,jpeg,png,webp,heic,heif,mp4,mov,webm|max:51200',
             'caption' => 'nullable|string|max:200',
         ]);
 
