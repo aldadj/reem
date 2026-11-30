@@ -1,0 +1,160 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Conversation;
+use App\Models\Message;
+use App\Models\User;
+use Illuminate\Http\Request;
+use App\Models\MessageReaction;
+
+class ConversationController extends Controller
+{
+    public function index(Request $request)
+    {
+        $userId = $request->user()->id;
+
+        $conversations = Conversation::whereHas('participants', function ($query) use ($userId) {
+            $query->where('user_id', $userId);
+        })
+        ->with(['participants', 'messages' => function ($query) {
+            $query->latest()->limit(1);
+        }])
+        ->orderByDesc('updated_at')
+        ->get();
+
+        return response()->json($conversations, 200);
+    }
+    
+    public function show(Request $request, int $id)
+    {
+        $conversation = Conversation::with(['participants', 'messages.sender', 'messages.replyTo.sender', 'messages.reactions'])
+            ->where('id', $id)
+            ->whereHas('participants', function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            })
+            ->firstOrFail();
+
+        return response()->json($conversation, 200);
+    }
+
+    public function store(Request $request)
+    {
+        $request->validate([
+            'other_user_id' => 'required|integer|exists:users,id',
+        ]);
+
+        $currentUserId = $request->user()->id;
+        $otherUserId = (int) $request->input('other_user_id');
+
+        if ($otherUserId === $currentUserId) {
+            return response()->json(['message' => 'Vous ne pouvez pas démarrer une conversation avec vous-même.'], 422);
+        }
+
+        $conversation = Conversation::whereHas('participants', function ($query) use ($currentUserId) {
+            $query->where('user_id', $currentUserId);
+        })->whereHas('participants', function ($query) use ($otherUserId) {
+            $query->where('user_id', $otherUserId);
+        })->first();
+
+        if (!$conversation) {
+            $conversation = Conversation::create(['created_by' => $currentUserId]);
+            $conversation->participants()->attach([$currentUserId, $otherUserId]);
+        }
+
+        return response()->json($conversation->load('participants'), 200);
+    }
+
+    public function sendMessage(Request $request, int $id)
+    {
+        $conversation = Conversation::whereHas('participants', function ($query) use ($request, $id) {
+            $query->where('conversation_id', $id)
+                  ->where('user_id', $request->user()->id);
+        })->firstOrFail();
+
+        $request->validate([
+            'body' => 'required|string',
+            'reply_to_id' => 'nullable|integer',
+        ]);
+        
+        $replyToId = null;
+        if ($request->filled('reply_to_id')) {
+            $replyToId = Message::where('conversation_id', $conversation->id)
+                ->where('id', $request->input('reply_to_id'))
+                ->value('id');
+        }
+        $message = Message::create([
+            'conversation_id' => $conversation->id,
+            'sender_id' => $request->user()->id,
+            'body' => $request->input('body'),
+            'reply_to_id' => $replyToId,
+        ]);
+
+        $conversation->touch();
+
+        return response()->json($message->load('sender', 'replyTo.sender', 'reactions'), 201);
+
+    }
+
+    // Supprime la discussion pour l'utilisateur (l'autre personne la garde).
+    // Quand plus personne n'y participe, elle est effacée définitivement.
+    public function destroy(Request $request, int $id)
+    {
+        $conversation = Conversation::where('id', $id)
+            ->whereHas('participants', function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            })
+            ->firstOrFail();
+
+        $conversation->participants()->detach($request->user()->id);
+
+        if ($conversation->participants()->count() === 0) {
+            $conversation->messages()->delete();
+            $conversation->delete();
+        }
+
+        return response()->json(['message' => 'Discussion supprimée'], 200);
+    }
+
+    // Supprimer un de ses messages (pour tout le monde)
+public function destroyMessage(Request $request, int $id)
+{
+    $message = Message::where('id', $id)->where('sender_id', $request->user()->id)->firstOrFail();
+
+    MessageReaction::where('message_id', $message->id)->delete();
+    $message->forceFill(['body' => '', 'deleted_at' => now()])->save();
+
+    return response()->json(['id' => $message->id, 'deleted_at' => $message->deleted_at], 200);
+}
+
+// Réagir avec un emoji (re-toucher le même emoji retire la réaction)
+public function react(Request $request, int $id)
+{
+    $data = $request->validate(['emoji' => 'required|string|max:16']);
+    $userId = $request->user()->id;
+
+    $message = Message::whereHas('conversation.participants', function ($query) use ($userId) {
+        $query->where('users.id', $userId);
+    })->findOrFail($id);
+
+    if ($message->deleted_at) {
+        return response()->json(['message' => 'Ce message a été supprimé.'], 422);
+    }
+
+    $existing = MessageReaction::where('message_id', $message->id)->where('user_id', $userId)->first();
+    if ($existing && $existing->emoji === $data['emoji']) {
+        $existing->delete();
+    } else {
+        MessageReaction::updateOrCreate(
+            ['message_id' => $message->id, 'user_id' => $userId],
+            ['emoji' => $data['emoji']]
+        );
+    }
+
+    return response()->json(
+        MessageReaction::where('message_id', $message->id)->get(['id', 'message_id', 'user_id', 'emoji']),
+        200
+    );
+}
+
+}

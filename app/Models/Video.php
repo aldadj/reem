@@ -42,6 +42,12 @@ class Video extends Model
         return $this->hasMany(Like::class);
     }
 
+    // Les reposts associés à une vidéo
+    public function reposts(): HasMany
+    {
+        return $this->hasMany(Repost::class);
+    }
+
     // Les favoris associés à une vidéo
     public function favorites(): HasMany
     {

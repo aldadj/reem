@@ -4,6 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\AnnotatesVideos;
 use App\Models\Video;
+use App\Models\VideoView;
+use App\Models\Repost;
+use Illuminate\Pagination\LengthAwarePaginator;
+use Illuminate\Support\Facades\Cache;
 use App\Models\UserNotification;
 use Illuminate\Http\Request;
 use App\Services\PointService;
@@ -23,7 +27,7 @@ class VideoController extends Controller
         $viewer = $request->user('sanctum');
 
         $query = Video::with('user')
-            ->withCount(['likes', 'comments'])
+            ->withCount(['likes', 'comments', 'reposts'])
             // Les vidéos privées / réservées aux amis n'apparaissent pas dans le fil public
             ->where(function ($visibility) use ($viewer) {
                 $visibility->whereNull('visibility')->orWhere('visibility', 'public');
@@ -65,6 +69,137 @@ class VideoController extends Controller
         return response()->json($videos, 200);
     }
 
+    /**
+     * « Pour toi » : un fil classé par pertinence, avec pagination stable.
+     *  - score = engagement (likes, commentaires, reposts, vues) / ancienneté ;
+     *  - les vidéos déjà vues sont repoussées à la fin (jamais supprimées : le fil n'est pas vide) ;
+     *  - un « seed » donne un petit mélange propre à chaque ouverture, identique d'une page à l'autre.
+     * GET /videos/for-you?page=1&per_page=10&seed=abc123
+     */
+    public function forYou(Request $request)
+    {
+        $viewer = $request->user('sanctum');
+        $page = max(1, (int) $request->query('page', 1));
+        $perPage = max(1, min((int) $request->query('per_page', 10), 30));
+        $seed = substr(preg_replace('/[^A-Za-z0-9]/', '', (string) $request->query('seed', '0')), 0, 32);
+
+        $candidatesQuery = Video::query()
+            ->where(function ($visibility) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+            })
+            ->select('id', 'user_id', 'views_count', 'created_at')
+            ->withCount(['likes', 'comments', 'reposts'])
+            ->orderByDesc('created_at')
+            ->limit(500);
+
+        $seenIds = [];
+        if ($viewer) {
+            $candidatesQuery->where('user_id', '!=', $viewer->id);
+            $seenIds = array_flip(VideoView::where('user_id', $viewer->id)->pluck('video_id')->all());
+        }
+
+        $now = time();
+        $scored = [];
+        foreach ($candidatesQuery->get() as $c) {
+            $engagement = $c->likes_count * 3 + $c->comments_count * 4 + $c->reposts_count * 5 + log(1 + (int) $c->views_count);
+            $ageHours = max(0, ($now - $c->created_at->getTimestamp()) / 3600);
+            $score = (1 + $engagement) / pow($ageHours + 2, 0.5);
+            $jitter = (crc32($seed . ':' . $c->id) % 1000) / 1000; // 0..1, fixe pour un seed donné
+            $score *= (0.5 + $jitter);
+            if (isset($seenIds[$c->id])) {
+                $score *= 0.02;
+            }
+            $scored[$c->id] = $score;
+        }
+        arsort($scored);
+        $orderedIds = array_keys($scored);
+        $total = count($orderedIds);
+        $pageIds = array_slice($orderedIds, ($page - 1) * $perPage, $perPage);
+
+        $videos = collect();
+        if ($pageIds) {
+            $query = Video::with('user')
+                ->withCount(['likes', 'comments', 'reposts'])
+                ->whereIn('id', $pageIds);
+            if ($viewer) {
+                $query->withExists(['likes as liked_by_user' => function ($q) use ($viewer) {
+                    $q->where('user_id', $viewer->id);
+                }]);
+                $query->withExists(['favorites as favorited_by_user' => function ($q) use ($viewer) {
+                    $q->where('user_id', $viewer->id);
+                }]);
+            }
+            $byId = $query->get()->keyBy('id');
+            $videos = collect($pageIds)->map(fn ($id) => $byId->get($id))->filter()->values();
+        }
+
+        $this->annotateFollowState($videos, $viewer);
+
+        $paginator = new LengthAwarePaginator($videos, $total, $perPage, $page);
+
+        return response()->json($paginator, 200);
+    }
+
+    /**
+     * Compte une vue. Un utilisateur connecté = une seule vue par vidéo ;
+     * un visiteur = une vue par heure et par adresse IP.
+     * POST /videos/{id}/view
+     */
+    public function recordView(Request $request, int $id)
+    {
+        $viewer = $request->user('sanctum');
+        $video = Video::find($id);
+        if (!$video) {
+            return response()->json(['message' => 'Vidéo introuvable'], 404);
+        }
+        if (!in_array($video->visibility, [null, 'public'], true) && (!$viewer || $viewer->id !== $video->user_id)) {
+            return response()->json(['message' => 'Vidéo introuvable'], 404);
+        }
+
+        $counted = false;
+        if ($viewer) {
+            $view = VideoView::firstOrCreate(['video_id' => $video->id, 'user_id' => $viewer->id]);
+            $counted = $view->wasRecentlyCreated;
+        } else {
+            $counted = Cache::add('view:' . $request->ip() . ':' . $video->id, 1, 3600);
+        }
+        if ($counted) {
+            $video->increment('views_count');
+        }
+
+        return response()->json(['views_count' => (int) $video->fresh()->views_count], 200);
+    }
+
+    /**
+     * Repost : on repartage une vidéo (une seule fois). Rappeler la route annule le repost.
+     * POST /videos/{id}/repost
+     */
+    public function toggleRepost(Request $request, int $id)
+    {
+        $user = $request->user();
+        $video = Video::find($id);
+        if (!$video || !in_array($video->visibility, [null, 'public'], true)) {
+            return response()->json(['message' => 'Vidéo introuvable'], 404);
+        }
+        if ($video->user_id === $user->id) {
+            return response()->json(['message' => 'Tu ne peux pas reposter ta propre vidéo.'], 422);
+        }
+
+        $existing = Repost::where('video_id', $video->id)->where('user_id', $user->id)->first();
+        if ($existing) {
+            $existing->delete();
+            $reposted = false;
+        } else {
+            Repost::create(['video_id' => $video->id, 'user_id' => $user->id]);
+            $reposted = true;
+        }
+
+        return response()->json([
+            'reposted' => $reposted,
+            'reposts_count' => Repost::where('video_id', $video->id)->count(),
+        ], 200);
+    }
+
     public function friends(Request $request)
     {
         if (!$request->user()) {
@@ -77,7 +212,7 @@ class VideoController extends Controller
         $friendIds = $followingIds->intersect($followerIds)->values();
 
         $query = Video::with('user')
-            ->withCount(['likes', 'comments'])
+            ->withCount(['likes', 'comments', 'reposts'])
             ->whereIn('user_id', $friendIds)
             ->where(function ($query) {
                 $query->where('visibility', 'public')->orWhere('visibility', 'friends');
@@ -107,7 +242,7 @@ class VideoController extends Controller
         $friendIds = $followingIds->intersect($user->followers()->pluck('users.id'))->values();
 
         $query = Video::with('user')
-            ->withCount(['likes', 'comments'])
+            ->withCount(['likes', 'comments', 'reposts'])
             ->whereIn('user_id', $followingIds)
             ->where(function ($visibility) use ($friendIds) {
                 $visibility->whereNull('visibility')->orWhere('visibility', 'public');
@@ -439,7 +574,7 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
         $user = $request->user('sanctum');
 
         $query = Video::with('user')
-            ->withCount(['likes', 'comments'])
+            ->withCount(['likes', 'comments', 'reposts'])
             ->where('id', $id);
 
         if ($user) {

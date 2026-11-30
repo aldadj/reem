@@ -1,0 +1,564 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Http\Controllers\Concerns\AnnotatesVideos;
+use App\Models\Video;
+use App\Models\UserNotification;
+use Illuminate\Http\Request;
+use App\Services\PointService;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
+use Cloudinary\Cloudinary;
+
+class VideoController extends Controller
+{
+    use AnnotatesVideos;
+
+    // Récupérer le flux de vidéos
+    public function index(Request $request)
+    {
+        $search = trim((string) $request->query('search', ''));
+        $viewer = $request->user('sanctum');
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            // Les vidéos privées / réservées aux amis n'apparaissent pas dans le fil public
+            ->where(function ($visibility) use ($viewer) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+                if ($viewer) {
+                    $visibility->orWhere('user_id', $viewer->id);
+                }
+            });
+
+        if ($search !== '') {
+            $query->where(function ($query) use ($search) {
+                $query->where('title', 'like', "%{$search}%")
+                    ->orWhere('description', 'like', "%{$search}%")
+                    ->orWhereHas('user', function ($userQuery) use ($search) {
+                        $userQuery->where('name', 'like', "%{$search}%");
+                    });
+            })->orderByDesc('created_at');
+        } elseif ($request->query('order') === 'recent') {
+            // Communauté : les plus récentes d'abord
+            $query->orderByDesc('created_at');
+        } else {
+            $query->inRandomOrder();
+        }
+
+        if ($request->user('sanctum')) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user('sanctum')->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user('sanctum')->id);
+            }]);
+        }
+
+        $defaultPerPage = $search !== '' ? 20 : 5;
+        $perPage = max(1, min((int) $request->query('per_page', $defaultPerPage), 50));
+        $videos = $query->paginate($perPage);
+
+        $this->annotateFollowState($videos, $request->user('sanctum'));
+
+        return response()->json($videos, 200);
+    }
+
+    public function friends(Request $request)
+    {
+        if (!$request->user()) {
+            return response()->json(['message' => 'Non authentifié'], 401);
+        }
+
+        // Amis : les personnes que je suis ET qui me suivent aussi
+        $followingIds = $request->user()->following()->pluck('users.id');
+        $followerIds = $request->user()->followers()->pluck('users.id');
+        $friendIds = $followingIds->intersect($followerIds)->values();
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            ->whereIn('user_id', $friendIds)
+            ->where(function ($query) {
+                $query->where('visibility', 'public')->orWhere('visibility', 'friends');
+            })
+            ->orderByDesc('created_at');
+
+        $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
+            $query->where('user_id', $request->user()->id);
+        }]);
+        $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
+            $query->where('user_id', $request->user()->id);
+        }]);
+
+        $videos = $query->paginate(30);
+
+        $this->annotateFollowState($videos, $request->user());
+
+        return response()->json($videos, 200);
+    }
+
+    // Suivis : uniquement les vidéos des personnes que je suis
+    public function following(Request $request)
+    {
+        $user = $request->user();
+
+        $followingIds = $user->following()->pluck('users.id');
+        $friendIds = $followingIds->intersect($user->followers()->pluck('users.id'))->values();
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            ->whereIn('user_id', $followingIds)
+            ->where(function ($visibility) use ($friendIds) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+                // Les vidéos « amis » ne sont visibles que par les amis réciproques
+                $visibility->orWhere(function ($friends) use ($friendIds) {
+                    $friends->where('visibility', 'friends')->whereIn('user_id', $friendIds);
+                });
+            })
+            ->orderByDesc('created_at');
+
+        $query->withExists(['likes as liked_by_user' => function ($query) use ($user) {
+            $query->where('user_id', $user->id);
+        }]);
+        $query->withExists(['favorites as favorited_by_user' => function ($query) use ($user) {
+            $query->where('user_id', $user->id);
+        }]);
+
+        $videos = $query->paginate(30);
+
+        $this->annotateFollowState($videos, $user);
+
+        return response()->json($videos, 200);
+    }
+
+    // Upload d'une vidéo
+    public function store(Request $request)
+    {
+        try {
+            if (!$request->user()) {
+                return response()->json(['message' => 'Connexion requise pour publier une vidéo.'], 401);
+            }
+
+            $validatedData = $request->validate([
+                'video' => 'required|file|mimes:mp4,mov,avi,mkv,webm|mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,application/octet-stream|max:102400',
+                'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
+                'title' => 'nullable|string|max:255',
+                'description' => 'nullable|string|max:2000',
+                'caption' => 'nullable|string|max:2000',
+                'visibility' => 'nullable|string|in:public,friends,private',
+                // Découpe demandée par le client web/ordinateur (en secondes)
+                'trim_start' => 'nullable|numeric|min:0',
+                'trim_end' => 'nullable|numeric|gt:trim_start',
+                // Filtre demandé par le client web/ordinateur
+                'filter' => 'nullable|string|in:none,vintage,gray,sepia,cold,warm',
+            ]);
+
+            $caption = $request->input('caption', $request->input('description', $request->input('title')));
+            $title = $request->input('title');
+            $description = $request->input('description');
+            $visibility = $request->input('visibility', 'public');
+
+            if ($request->hasFile('video') && $request->file('video')->isValid()) {
+                $cloudinary = new Cloudinary();
+
+$uploadOptions = [
+    'resource_type' => 'video',
+    'folder' => 'reem/videos',
+];
+
+// Découpe côté serveur (web/ordinateur) : Cloudinary ne garde que la partie choisie
+if ($request->filled('trim_end')) {
+    $uploadOptions['transformation'] = [[
+        'start_offset' => round((float) $request->input('trim_start', 0), 2),
+        'end_offset' => round((float) $request->input('trim_end'), 2),
+    ]];
+}
+
+$uploadResult = $cloudinary->uploadApi()->upload(
+    $request->file('video')->getRealPath(),
+    $uploadOptions
+);
+
+$videoUrl = $uploadResult['secure_url'];
+
+// Filtre (web/ordinateur) : transformation Cloudinary appliquée à la lecture de la vidéo
+$filterTransformations = [
+    'vintage' => 'e_sepia:60/e_vignette:30',
+    'gray'    => 'e_grayscale',
+    'sepia'   => 'e_sepia:80',
+    'cold'    => 'e_colorize:25,co_rgb:3b82f6',
+    'warm'    => 'e_colorize:25,co_rgb:f97316',
+];
+$selectedFilter = $request->input('filter');
+if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
+    $videoUrl = str_replace(
+        '/video/upload/',
+        '/video/upload/' . $filterTransformations[$selectedFilter] . '/',
+        $videoUrl
+    );
+}
+                $thumbnailUrl = preg_replace(
+                    '/\/video\/upload\//',
+                    '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',
+                    $videoUrl
+                );
+                $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg', $thumbnailUrl);
+
+                if ($request->file('thumbnail')) {
+                    $thumbnailResult = $cloudinary->uploadApi()->upload(
+                        $request->file('thumbnail')->getRealPath(),
+                        ['resource_type' => 'image', 'folder' => 'reem/thumbnails']
+                    );
+                    $thumbnailUrl = $thumbnailResult['secure_url'];
+                }
+
+                $videoTitle = $title ?: $caption ?: ($validatedData['description'] ?? 'Vidéo sans titre');
+                $videoDescription = $description ?: $caption ?: ($validatedData['description'] ?? null);
+
+                $video = Video::create([
+                    'user_id' => $request->user()->id,
+                    'title' => substr($videoTitle, 0, 255),
+                    'description' => $videoDescription,
+                    'video_path' => $videoUrl,
+                    'thumbnail_path' => $thumbnailUrl,
+                    'visibility' => $visibility,
+                ]);
+
+                try {
+                    app(PointService::class)->addPoints($request->user(), PointService::ACTION_PUBLISH, "Publication de : " . ($video->title ?: 'nouvelle vidéo'));
+                } catch (\Throwable $e) {
+                    Log::warning('Video publish points failed: ' . $e->getMessage());
+                }
+
+                return response()->json([
+                    'message' => 'Vidéo publiée avec succès !',
+                    'video' => $video
+                ], 201);
+            }
+
+            return response()->json(['message' => 'Fichier vidéo introuvable'], 400);
+        } catch (ValidationException $e) {
+            // Spécifiquement pour les erreurs de validation, pour un message clair.
+            return response()->json([
+                'message' => 'Échec de la publication : ' . $e->getMessage(),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            // Pour toutes les autres erreurs (ex: FFmpeg, disque plein, etc.)
+            Log::error('Échec de la publication de la vidéo.', [
+                'error' => $e->getMessage(),
+                'trace' => $e->getTraceAsString()
+            ]);
+
+            return response()->json([
+                'message' => 'Erreur serveur: ' . $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    public function toggleLike(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+        $user = $request->user();
+
+        $existingLike = $video->likes()->where('user_id', $user->id)->first();
+
+        if ($existingLike) {
+            $existingLike->delete();
+            $liked = false;
+            UserNotification::where('user_id', $video->user_id)
+                ->where('actor_id', $user->id)
+                ->where('type', 'like')
+                ->where('subject_type', 'video')
+                ->where('subject_id', $video->id)
+                ->delete();
+        } else {
+            $video->likes()->create([
+                'user_id' => $user->id,
+            ]);
+            $liked = true;
+
+            if ($video->user_id !== $user->id) {
+                UserNotification::create([
+                    'user_id' => $video->user_id,
+                    'actor_id' => $user->id,
+                    'type' => 'like',
+                    'subject_type' => 'video',
+                    'subject_id' => $video->id,
+                    'message' => "{$user->name} a aimé votre vidéo.",
+                    'data' => json_encode(['video_id' => $video->id]),
+                ]);
+
+                // Attribution de points au créateur pour le like reçu
+                app(PointService::class)->addPoints(
+                    $video->user, 
+                    PointService::ACTION_LIKE_RECEIVED, 
+                    "Interaction reçue sur : {$video->title}"
+                );
+            }
+        }
+
+        return response()->json([
+            'liked' => $liked,
+            'likes_count' => $video->likes()->count(),
+        ], 200);
+    }
+
+    public function toggleFavorite(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+        $user = $request->user();
+
+        $existingFavorite = $video->favorites()->where('user_id', $user->id)->first();
+
+        if ($existingFavorite) {
+            $existingFavorite->delete();
+            $favorited = false;
+            UserNotification::where('user_id', $video->user_id)
+                ->where('actor_id', $user->id)
+                ->where('type', 'favorite')
+                ->where('subject_type', 'video')
+                ->where('subject_id', $video->id)
+                ->delete();
+        } else {
+            $video->favorites()->create([
+                'user_id' => $user->id,
+            ]);
+            $favorited = true;
+
+            if ($video->user_id !== $user->id) {
+                UserNotification::create([
+                    'user_id' => $video->user_id,
+                    'actor_id' => $user->id,
+                    'type' => 'favorite',
+                    'subject_type' => 'video',
+                    'subject_id' => $video->id,
+                    'message' => "{$user->name} a ajouté votre vidéo aux favoris.",
+                    'data' => json_encode(['video_id' => $video->id]),
+                ]);
+            }
+        }
+
+        return response()->json([
+            'favorited' => $favorited,
+        ], 200);
+    }
+
+    public function userVideos(Request $request)
+    {
+        $query = Video::withCount(['likes', 'comments'])
+            ->where('user_id', $request->user()->id)
+            ->orderByRaw('pinned_at IS NULL')
+            ->orderByDesc('pinned_at')
+            ->orderByDesc('created_at');
+
+        if ($request->user()) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            }]);
+        }
+
+        $videos = $query->get();
+
+        $this->annotateFollowState($videos, $request->user());
+
+        return response()->json($videos, 200);
+    }
+
+    public function userLikedVideos(Request $request)
+    {
+        $query = Video::withCount(['likes', 'comments'])
+            ->whereHas('likes', function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            })
+            ->orderByDesc('created_at');
+
+        if ($request->user()) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user()->id);
+            }]);
+        }
+
+        $videos = $query->get();
+
+        $this->annotateFollowState($videos, $request->user());
+
+        return response()->json($videos, 200);
+    }
+
+    public function userVideosById(Request $request, int $id)
+    {
+        $viewer = $request->user('sanctum');
+
+        $query = Video::withCount(['likes', 'comments'])
+            ->where('user_id', $id)
+            ->where(function ($visibility) use ($viewer, $id) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+
+                if ($viewer && $viewer->id === $id) {
+                    // Sur son propre profil, on voit tout
+                    $visibility->orWhereIn('visibility', ['friends', 'private']);
+                } elseif ($viewer) {
+                    // Les amis (abonnement réciproque) voient aussi les vidéos « amis »
+                    $isFriend = $viewer->following()->where('users.id', $id)->exists()
+                        && $viewer->followers()->where('users.id', $id)->exists();
+                    if ($isFriend) {
+                        $visibility->orWhere('visibility', 'friends');
+                    }
+                }
+            })
+            ->orderByRaw('pinned_at IS NULL')
+            ->orderByDesc('pinned_at')
+            ->orderByDesc('created_at');
+
+        if ($request->user('sanctum')) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user('sanctum')->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($request) {
+                $query->where('user_id', $request->user('sanctum')->id);
+            }]);
+        }
+
+        $videos = $query->get();
+
+        $this->annotateFollowState($videos, $request->user('sanctum'));
+
+        return response()->json($videos, 200);
+    }
+    // Une vidéo précise (ouverte depuis une notification)
+    public function show(Request $request, int $id)
+    {
+        $user = $request->user('sanctum');
+
+        $query = Video::with('user')
+            ->withCount(['likes', 'comments'])
+            ->where('id', $id);
+
+        if ($user) {
+            $query->withExists(['likes as liked_by_user' => function ($query) use ($user) {
+                $query->where('user_id', $user->id);
+            }]);
+            $query->withExists(['favorites as favorited_by_user' => function ($query) use ($user) {
+                $query->where('user_id', $user->id);
+            }]);
+        }
+
+        $video = $query->firstOrFail();
+
+        // Une vidéo privée n'est visible que par son auteur
+        if ($video->visibility === 'private' && (!$user || $user->id !== $video->user_id)) {
+            return response()->json(['message' => 'Vidéo introuvable'], 404);
+        }
+
+        $this->annotateFollowState($video, $user);
+
+        return response()->json($video, 200);
+    }
+
+    // Signaler une vidéo (une fois par personne et par vidéo)
+    public function report(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+        $user = $request->user();
+
+        if ($video->user_id === $user->id) {
+            return response()->json(['message' => 'Tu ne peux pas signaler ta propre vidéo.'], 422);
+        }
+
+        $data = $request->validate([
+            'reason' => 'required|string|in:spam,inappropriate,violence,hate,misinformation,other',
+            'details' => 'nullable|string|max:500',
+        ]);
+
+        \App\Models\VideoReport::updateOrCreate(
+            ['reporter_id' => $user->id, 'video_id' => $video->id],
+            ['reason' => $data['reason'], 'details' => $data['details'] ?? null, 'status' => 'pending']
+        );
+
+        return response()->json(['message' => 'Merci, ton signalement a été envoyé.'], 201);
+    }
+
+    // Épingler / désépingler une de ses vidéos (3 maximum)
+    public function togglePin(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+
+        if ($request->user()->id !== $video->user_id) {
+            return response()->json(['message' => 'Non autorisé'], 403);
+        }
+
+        if ($video->pinned_at) {
+            $video->pinned_at = null;
+            $video->save();
+
+            return response()->json(['pinned' => false, 'pinned_at' => null], 200);
+        }
+
+        $pinnedCount = Video::where('user_id', $video->user_id)
+            ->whereNotNull('pinned_at')
+            ->count();
+
+        if ($pinnedCount >= 3) {
+            return response()->json(['message' => 'Vous pouvez épingler 3 vidéos maximum.'], 422);
+        }
+
+        $video->pinned_at = now();
+        $video->save();
+
+        return response()->json(['pinned' => true, 'pinned_at' => $video->pinned_at], 200);
+    }
+
+//temporaire
+public function testVideoStorage()
+{
+    $path = 'videos/lcBJZAWEcllUG5Fcmn94Kd0oSTjNZfk7ZdNp9X1j.mp4';
+
+    return response()->json([
+        'exists' => Storage::disk('public')->exists($path),
+        'path' => Storage::disk('public')->path($path),
+        'url' => '/storage/' . $path,
+    ]);
+}
+
+//supression de video
+    public function destroy(Request $request, int $id)
+    {
+        $video = Video::findOrFail($id);
+
+        if ($request->user()->id !== $video->user_id) {
+            return response()->json(['message' => 'Non autorisé'], 403);
+        }
+
+        if ($video->video_path) {
+            $videoPath = $video->video_path;
+            if (str_starts_with($videoPath, '/storage/')) {
+                $videoPath = substr($videoPath, 9);
+            } elseif (str_contains($videoPath, '/storage/')) {
+                $videoPath = explode('/storage/', $videoPath, 2)[1];
+            }
+            Storage::disk('public')->delete($videoPath);
+        }
+
+        if ($video->thumbnail_path) {
+            $thumbnailPath = $video->thumbnail_path;
+            if (str_starts_with($thumbnailPath, '/storage/')) {
+                $thumbnailPath = substr($thumbnailPath, 9);
+            } elseif (str_contains($thumbnailPath, '/storage/')) {
+                $thumbnailPath = explode('/storage/', $thumbnailPath, 2)[1];
+            }
+            Storage::disk('public')->delete($thumbnailPath);
+        }
+
+        $video->delete();
+
+        return response()->json(['message' => 'Vidéo supprimée avec succès'], 200);
+    }
+}
