@@ -25,6 +25,8 @@ RUN apt-get update && apt-get install -y \
     && apt-get clean \
     && rm -rf /var/lib/apt/lists/*
 
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
 # Sans ce fichier, PHP conserve ses valeurs par défaut (2 Mo / 8 Mo) et refuse
 # toute vidéo réelle avec « The video failed to upload. ».
 COPY docker/uploads.ini /usr/local/etc/php/conf.d/zz-reem-uploads.ini

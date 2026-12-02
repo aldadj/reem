@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\CourseController;
 use App\Http\Controllers\Api\UserPointController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\VideoController;
+use App\Http\Controllers\ComposeController;
 use App\Http\Controllers\CommentController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\ConversationController;
@@ -75,6 +76,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Interactions Vidéos
     Route::get('/videos/friends', [VideoController::class, 'friends']);
     Route::get('/videos/following', [VideoController::class, 'following']);
+    Route::post('/compose', [ComposeController::class, 'compose'])->middleware('throttle:10,1');
     Route::post('/videos', [VideoController::class, 'store']);
     Route::delete('/videos/{id}', [VideoController::class, 'destroy']);
     Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike']);
