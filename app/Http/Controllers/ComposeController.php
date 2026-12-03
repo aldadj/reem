@@ -13,7 +13,7 @@ use Illuminate\Support\Str;
  * POST /api/compose  (connecté)
  *   clips[]  : les fichiers (vidéos ou photos), dans l'ordre de la ligne de montage
  *   spec     : JSON {"clips":[{"start_ms":0,"end_ms":3000}, ...], "mute":false,
- *              "crop_fill":false,"zoom":1,"pan_x":0,"pan_y":0,
+ *              "original_volume":1,"music_volume":1,"crop_fill":false,"zoom":1,"pan_x":0,"pan_y":0,
  *              "filter":{"sat":1,"contrast":1,"brightness":0,"r":1,"g":1,"b":1,"fade":0,
  *                        "sepia":false,"vignette":false,"grain":0}}
  *   music    : (option) fichier audio
@@ -96,6 +96,8 @@ class ComposeController extends Controller
 
             $composer->compose($clips, [
                 'mute' => !empty($spec['mute']),
+                'original_volume' => $spec['original_volume'] ?? 1,
+                'music_volume' => $spec['music_volume'] ?? 1,
                 'crop_fill' => !empty($spec['crop_fill']),
                 'zoom' => $spec['zoom'] ?? 1,
                 'pan_x' => $spec['pan_x'] ?? 0,

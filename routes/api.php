@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\UserPointController;
 use App\Http\Controllers\Api\UserController;
 use App\Http\Controllers\VideoController;
 use App\Http\Controllers\ComposeController;
+use App\Http\Controllers\MusicController;
 use App\Http\Controllers\CommentController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\ConversationController;
@@ -29,6 +30,8 @@ Route::post('/google-login', [AuthController::class, 'googleLogin']);
 
 // Vidéos & Social
 Route::get('/videos', [VideoController::class, 'index']);
+Route::get('/music', [MusicController::class, 'index'])->middleware('throttle:60,1');
+Route::get('/music/{id}/audio', [MusicController::class, 'audio'])->whereNumber('id')->middleware('throttle:60,1');
 Route::get('/videos/for-you', [VideoController::class, 'forYou']);
 Route::post('/videos/{id}/view', [VideoController::class, 'recordView'])->whereNumber('id')->middleware('throttle:120,1');
 Route::get('/videos/{id}/comments', [CommentController::class, 'index']);

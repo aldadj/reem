@@ -50,9 +50,15 @@ class VideoComposer
             throw new RuntimeException('Aucun clip.');
         }
 
-        $mute = (bool) ($options['mute'] ?? false);
+        $originalVolume = $this->volume($options['original_volume'] ?? 1);
+        $musicVolume = $this->volume($options['music_volume'] ?? 1);
+        $mute = (bool) ($options['mute'] ?? false) || $originalVolume <= 0.0;
         $vf = $this->videoFilter($options);
         $audioFormat = 'aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo';
+        // Sans musique, le volume du son d'origine s'applique directement ; avec musique, il est réglé au mixage
+        if ($musicPath === null && $originalVolume < 1.0) {
+            $audioFormat .= ',volume=' . number_format($originalVolume, 3, '.', '');
+        }
         $silence = 'anullsrc=r=44100:cl=stereo';
 
         $tmpDir = dirname($outputPath);
@@ -119,12 +125,22 @@ class VideoComposer
                 return;
             }
 
+            $mv = number_format($musicVolume, 3, '.', '');
+            if ($mute) {
+                // Seule la musique est audible
+                $graph = "[1:a]aresample=44100,volume={$mv}[a]";
+            } else {
+                $ov = number_format($originalVolume, 3, '.', '');
+                $graph = "[0:a]volume={$ov}[a0];[1:a]aresample=44100,volume={$mv}[a1];"
+                    . "[a0][a1]amix=inputs=2:duration=first:dropout_transition=0:normalize=0,alimiter=limit=0.95[a]";
+            }
             $this->mustRun([
                 $this->ffmpeg, '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', $merged,
                 '-stream_loop', '-1', '-i', $musicPath,
-                '-map', '0:v:0', '-map', '1:a:0',
-                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '128k',
+                '-filter_complex', $graph,
+                '-map', '0:v:0', '-map', '[a]',
+                '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
                 '-shortest', '-movflags', '+faststart', $outputPath,
             ], $outputPath);
         } finally {
@@ -211,6 +227,13 @@ class VideoComposer
         $v = is_numeric($value) ? (float) $value : 0.0;
         $v = max($min, min($max, $v));
         return number_format($v, 3, '.', '');
+    }
+
+    /** Volume entre 0 et 1. */
+    private function volume($value): float
+    {
+        $v = is_numeric($value) ? (float) $value : 1.0;
+        return max(0.0, min(1.0, $v));
     }
 
     private function hasAudio(string $path): bool
