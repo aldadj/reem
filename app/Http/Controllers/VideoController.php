@@ -15,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Cloudinary\Cloudinary;
+use Illuminate\Support\Facades\DB;
 
 class VideoController extends Controller
 {
@@ -189,9 +190,24 @@ class VideoController extends Controller
         if ($existing) {
             $existing->delete();
             $reposted = false;
+            UserNotification::where('user_id', $video->user_id)
+                ->where('actor_id', $user->id)
+                ->where('type', 'repost')
+                ->where('subject_id', $video->id)
+                ->delete();
         } else {
             Repost::create(['video_id' => $video->id, 'user_id' => $user->id]);
             $reposted = true;
+
+            UserNotification::create([
+                'user_id' => $video->user_id,
+                'actor_id' => $user->id,
+                'type' => 'repost',
+                'subject_type' => 'video',
+                'subject_id' => $video->id,
+                'message' => "{$user->name} a repartagé votre vidéo.",
+                'data' => json_encode(['video_id' => $video->id]),
+            ]);
         }
 
         return response()->json([
@@ -392,53 +408,79 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
         }
     }
 
+    
     public function toggleLike(Request $request, int $id)
     {
-        $video = Video::findOrFail($id);
         $user = $request->user();
-
-        $existingLike = $video->likes()->where('user_id', $user->id)->first();
-
-        if ($existingLike) {
-            $existingLike->delete();
-            $liked = false;
-            UserNotification::where('user_id', $video->user_id)
-                ->where('actor_id', $user->id)
-                ->where('type', 'like')
-                ->where('subject_type', 'video')
-                ->where('subject_id', $video->id)
-                ->delete();
-        } else {
-            $video->likes()->create([
-                'user_id' => $user->id,
-            ]);
-            $liked = true;
-
-            if ($video->user_id !== $user->id) {
-                UserNotification::create([
-                    'user_id' => $video->user_id,
-                    'actor_id' => $user->id,
-                    'type' => 'like',
-                    'subject_type' => 'video',
-                    'subject_id' => $video->id,
-                    'message' => "{$user->name} a aimé votre vidéo.",
-                    'data' => json_encode(['video_id' => $video->id]),
+    
+        $result = DB::transaction(function () use ($id, $user) {
+            // Verrouille la vidéo pendant le traitement du like.
+            $video = Video::whereKey($id)
+                ->lockForUpdate()
+                ->firstOrFail();
+    
+            $existingLike = $video->likes()
+                ->where('user_id', $user->id)
+                ->first();
+    
+            if ($existingLike) {
+                $existingLike->delete();
+                $liked = false;
+    
+                UserNotification::where('user_id', $video->user_id)
+                    ->where('actor_id', $user->id)
+                    ->where('type', 'like')
+                    ->where('subject_type', 'video')
+                    ->where('subject_id', $video->id)
+                    ->delete();
+            } else {
+                $video->likes()->create([
+                    'user_id' => $user->id,
                 ]);
-
-                // Attribution de points au créateur pour le like reçu
+    
+                $liked = true;
+    
+                if ($video->user_id !== $user->id) {
+                    UserNotification::create([
+                        'user_id' => $video->user_id,
+                        'actor_id' => $user->id,
+                        'type' => 'like',
+                        'subject_type' => 'video',
+                        'subject_id' => $video->id,
+                        'message' => "{$user->name} a aimé votre vidéo.",
+                        'data' => json_encode([
+                            'video_id' => $video->id,
+                        ]),
+                    ]);
+                }
+            }
+    
+            return [
+                'liked' => $liked,
+                'likes_count' => $video->likes()->count(),
+                'video' => $video,
+            ];
+        });
+    
+        // Attribution des points uniquement après validation de la transaction.
+        if ($result['liked'] && $result['video']->user_id !== $user->id) {
+            try {
                 app(PointService::class)->addPoints(
-                    $video->user, 
-                    PointService::ACTION_LIKE_RECEIVED, 
-                    "Interaction reçue sur : {$video->title}"
+                    $result['video']->user,
+                    PointService::ACTION_LIKE_RECEIVED,
+                    "Interaction reçue sur : {$result['video']->title}"
                 );
+            } catch (\Throwable $e) {
+                Log::warning('Like points failed: ' . $e->getMessage());
             }
         }
-
+    
         return response()->json([
-            'liked' => $liked,
-            'likes_count' => $video->likes()->count(),
+            'liked' => $result['liked'],
+            'likes_count' => $result['likes_count'],
         ], 200);
     }
+    
 
     public function toggleFavorite(Request $request, int $id)
     {
@@ -524,6 +566,50 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
         $videos = $query->get();
 
         $this->annotateFollowState($videos, $request->user());
+
+        return response()->json($videos, 200);
+    }
+
+    // Mes favoris (privés)
+    public function userFavoriteVideos(Request $request)
+    {
+        $me = $request->user();
+        $query = Video::withCount(['likes', 'comments'])
+            ->whereHas('favorites', fn ($q) => $q->where('user_id', $me->id))
+            ->where(function ($visibility) use ($me) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public')->orWhere('user_id', $me->id);
+            })
+            ->with('user:id,name,profile_photo_path')
+            ->orderByDesc('created_at');
+
+        $query->withExists(['likes as liked_by_user' => fn ($q) => $q->where('user_id', $me->id)]);
+        $query->withExists(['favorites as favorited_by_user' => fn ($q) => $q->where('user_id', $me->id)]);
+
+        $videos = $query->get();
+        $this->annotateFollowState($videos, $me);
+
+        return response()->json($videos, 200);
+    }
+
+    // Vidéos repartagées par une personne (visibles par tous, vidéos publiques seulement)
+    public function repostedVideosById(Request $request, int $id)
+    {
+        $viewer = $request->user('sanctum');
+        $query = Video::withCount(['likes', 'comments'])
+            ->whereHas('reposts', fn ($q) => $q->where('user_id', $id))
+            ->where(function ($visibility) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+            })
+            ->with('user:id,name,profile_photo_path')
+            ->orderByDesc('created_at');
+
+        if ($viewer) {
+            $query->withExists(['likes as liked_by_user' => fn ($q) => $q->where('user_id', $viewer->id)]);
+            $query->withExists(['favorites as favorited_by_user' => fn ($q) => $q->where('user_id', $viewer->id)]);
+        }
+
+        $videos = $query->get();
+        $this->annotateFollowState($videos, $viewer);
 
         return response()->json($videos, 200);
     }

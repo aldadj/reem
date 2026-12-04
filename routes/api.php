@@ -38,6 +38,7 @@ Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
 // whereNumber : évite que "/users/following" soit pris pour un identifiant
 Route::get('/users/{id}', [UserController::class, 'show'])->whereNumber('id');
 Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById'])->whereNumber('id');
+Route::get('/users/{id}/reposted-videos', [VideoController::class, 'repostedVideosById'])->whereNumber('id');
 Route::get('/videos/{id}', [VideoController::class, 'show'])->whereNumber('id');
 Route::get('/search', [SearchController::class, 'index'])->middleware('throttle:60,1');
 Route::get('/search/suggestions', [SearchController::class, 'suggestions'])->middleware('throttle:60,1');
@@ -56,6 +57,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/messages/{id}/reactions', [ConversationController::class, 'react'])->whereNumber('id');
 
     Route::get('/stories', [StoryController::class, 'index']);
+    Route::get('/stories/active', [StoryController::class, 'active']);
+    Route::get('/stories/user/{userId}', [StoryController::class, 'forUser'])->whereNumber('userId');
     Route::post('/stories', [StoryController::class, 'store'])->middleware('throttle:30,60');
     Route::delete('/stories/{id}', [StoryController::class, 'destroy'])->whereNumber('id');
     Route::post('/stories/{id}/view', [StoryController::class, 'view'])->whereNumber('id');
@@ -75,6 +78,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // Mes vidéos et mes vidéos aimées (profil)
     Route::get('/user/videos', [VideoController::class, 'userVideos']);
     Route::get('/user/liked-videos', [VideoController::class, 'userLikedVideos']);
+    Route::get('/user/favorite-videos', [VideoController::class, 'userFavoriteVideos']);
+
+    // Notifications push : jeton Firebase de l'appareil
+    Route::post('/devices', [\App\Http\Controllers\DeviceController::class, 'store']);
+    Route::delete('/devices', [\App\Http\Controllers\DeviceController::class, 'destroy']);
 
     // Interactions Vidéos
     Route::get('/videos/friends', [VideoController::class, 'friends']);

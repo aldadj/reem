@@ -28,6 +28,20 @@ class UserNotification extends Model
         'read_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        // Chaque notification créée part aussi en push (bannière + son)
+        static::created(function (UserNotification $notification) {
+            $data = is_array($notification->data) ? $notification->data : (json_decode((string) $notification->data, true) ?: []);
+            \App\Services\PushService::toUser(
+                (int) $notification->user_id,
+                'REEM',
+                (string) $notification->message,
+                array_merge($data, ['type' => $notification->type, 'notification_id' => $notification->id])
+            );
+        });
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

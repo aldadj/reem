@@ -92,6 +92,17 @@ class ConversationController extends Controller
 
         $conversation->touch();
 
+        // Notification push aux autres participants (bannière + son)
+        $sender = $request->user();
+        $text = (string) $request->input('body');
+        $preview = str_starts_with($text, 'REEM_VIDEO:') ? 'a partagé une vidéo' : mb_strimwidth($text, 0, 120, '…');
+        foreach ($conversation->participants()->where('users.id', '!=', $sender->id)->pluck('users.id') as $otherId) {
+            \App\Services\PushService::toUser((int) $otherId, $sender->name, $preview, [
+                'type' => 'message',
+                'conversation_id' => $conversation->id,
+            ]);
+        }
+
         return response()->json($message->load('sender', 'replyTo.sender', 'reactions'), 201);
 
     }

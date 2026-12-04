@@ -59,6 +59,73 @@ class StoryController extends Controller
         return response()->json($sorted, 200);
     }
 
+    // Qui a une story active (visible partout dans l'app) : {user_id, has_unseen}
+    public function active(Request $request)
+    {
+        $me = $request->user()->id;
+
+        $rows = Story::active()
+            ->select('id', 'user_id')
+            ->orderByDesc('id')
+            ->limit(2000)
+            ->get();
+
+        $viewed = StoryView::where('viewer_id', $me)
+            ->whereIn('story_id', $rows->pluck('id'))
+            ->pluck('story_id')
+            ->all();
+
+        $result = $rows->groupBy('user_id')->map(function ($items, $userId) use ($viewed, $me) {
+            $unseen = (int) $userId !== $me
+                && $items->contains(fn ($story) => !in_array($story->id, $viewed));
+
+            return ['user_id' => (int) $userId, 'has_unseen' => $unseen];
+        })->values();
+
+        return response()->json($result, 200);
+    }
+
+    // Les stories actives d'une personne
+    public function forUser(Request $request, int $userId)
+    {
+        $me = $request->user()->id;
+
+        $stories = Story::with('user:id,name,username,profile_photo_path')
+            ->where('user_id', $userId)
+            ->active()
+            ->orderBy('created_at')
+            ->get();
+
+        if ($stories->isEmpty()) {
+            return response()->json(null, 200);
+        }
+
+        $viewed = StoryView::where('viewer_id', $me)
+            ->whereIn('story_id', $stories->pluck('id'))
+            ->pluck('story_id')
+            ->all();
+
+        $items = $stories->map(fn ($story) => [
+            'id' => $story->id,
+            'media_type' => $story->media_type,
+            'media_url' => $story->media_url,
+            'thumbnail_url' => $story->thumbnail_url,
+            'caption' => $story->caption,
+            'created_at' => $story->created_at,
+            'expires_at' => $story->expires_at,
+            'viewed' => in_array($story->id, $viewed),
+            'views_count' => $userId === $me ? $story->views()->count() : null,
+        ])->values();
+
+        return response()->json([
+            'user' => $stories->first()->user,
+            'is_me' => $userId === $me,
+            'has_unseen' => $items->contains(fn ($story) => !$story['viewed']),
+            'latest_at' => $stories->max('created_at'),
+            'stories' => $items,
+        ], 200);
+    }
+
     // Publier une story (photo ou vidéo), visible pendant 24 h
     public function store(Request $request)
     {
