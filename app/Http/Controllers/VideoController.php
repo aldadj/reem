@@ -157,15 +157,22 @@ class VideoController extends Controller
             return response()->json(['message' => 'Vidéo introuvable'], 404);
         }
 
-        $counted = false;
-        if ($viewer) {
-            $view = VideoView::firstOrCreate(['video_id' => $video->id, 'user_id' => $viewer->id]);
-            $counted = $view->wasRecentlyCreated;
+        // Chaque visionnage par un autre utilisateur compte +1 (même personne, même vidéo,
+        // plusieurs fois). Le propriétaire ne gonfle pas ses propres vues, et un petit délai
+        // anti-doublon (5 s) évite qu'un double appel réseau compte deux fois.
+        $counted = true;
+        if ($viewer && $viewer->id === $video->user_id) {
+            $counted = false;
         } else {
-            $counted = Cache::add('view:' . $request->ip() . ':' . $video->id, 1, 3600);
+            $who = $viewer ? 'u' . $viewer->id : 'ip' . $request->ip();
+            $counted = Cache::add('view:' . $who . ':' . $video->id, 1, 5);
         }
         if ($counted) {
             $video->increment('views_count');
+            if ($viewer) {
+                // « déjà vue » (sert au fil Pour toi) : une seule ligne par personne
+                VideoView::firstOrCreate(['video_id' => $video->id, 'user_id' => $viewer->id]);
+            }
         }
 
         return response()->json(['views_count' => (int) $video->fresh()->views_count], 200);
