@@ -18,10 +18,12 @@ class Video extends Model
         'thumbnail_path',
         'visibility',
         'pinned_at',
+        'subtitles',
     ];
 
     protected $casts = [
         'pinned_at' => 'datetime',
+        'subtitles' => 'array',
     ];
 
     // Une vidéo appartient à un utilisateur

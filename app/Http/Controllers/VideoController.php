@@ -586,7 +586,7 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
             ->where(function ($visibility) use ($me) {
                 $visibility->whereNull('visibility')->orWhere('visibility', 'public')->orWhere('user_id', $me->id);
             })
-            ->with('user:id,name,profile_photo_path')
+            ->with('user:id,name,username,profile_photo_path,is_verified')
             ->orderByDesc('created_at');
 
         $query->withExists(['likes as liked_by_user' => fn ($q) => $q->where('user_id', $me->id)]);
@@ -607,7 +607,7 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
             ->where(function ($visibility) {
                 $visibility->whereNull('visibility')->orWhere('visibility', 'public');
             })
-            ->with('user:id,name,profile_photo_path')
+            ->with('user:id,name,username,profile_photo_path,is_verified')
             ->orderByDesc('created_at');
 
         if ($viewer) {

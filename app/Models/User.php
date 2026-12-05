@@ -29,7 +29,24 @@ class User extends Authenticatable
         'bio',
         'website',
         'signed_up_with_google',
+        'is_verified',
     ];
+
+    // Ajouté automatiquement au JSON : badge « créateur »
+    protected $appends = ['is_creator'];
+
+    // Créateur = au moins 10 vidéos publiques (résultat gardé 10 min pour ne pas ralentir les listes)
+    public function getIsCreatorAttribute(): bool
+    {
+        if (!$this->exists) {
+            return false;
+        }
+        return \Illuminate\Support\Facades\Cache::remember('creator:' . $this->id, 600, function () {
+            return $this->videos()->where(function ($q) {
+                $q->whereNull('visibility')->orWhere('visibility', 'public');
+            })->count() >= 10;
+        });
+    }
     protected $hidden = ['password', 'remember_token'];
 
     /**
@@ -42,6 +59,7 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'signed_up_with_google' => 'boolean',
+            'is_verified' => 'boolean',
             'password' => 'hashed',
         ];
     }

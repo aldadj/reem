@@ -53,6 +53,8 @@ class UserController extends Controller
             'total_likes_count' => $totalLikesCount,
             'is_following' => $isFollowing,
             'follows_me' => $followsMe,
+            'is_verified' => (bool) $user->is_verified,
+            'is_creator' => (bool) $user->is_creator,
         ] + ($currentUser && $currentUser->id === $user->id ? ['email' => $user->email] : []), 200);
     }
 

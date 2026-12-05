@@ -1,0 +1,6 @@
+// À COLLER dans routes/api.php, avec les autres routes publiques (avant la ligne Route::get('/videos/{id}', ...)),
+// et ajouter en haut :  use App\Http\Controllers\DiscoverController;
+Route::get('/hashtags/{tag}/videos', [DiscoverController::class, 'hashtagVideos'])->middleware('throttle:60,1');
+Route::get('/trending/hashtags', [DiscoverController::class, 'trendingHashtags'])->middleware('throttle:60,1');
+Route::get('/trending/videos', [DiscoverController::class, 'trendingVideos'])->middleware('throttle:60,1');
+Route::get('/videos/{id}/subtitles', [DiscoverController::class, 'subtitles'])->whereNumber('id')->middleware('throttle:20,1');
