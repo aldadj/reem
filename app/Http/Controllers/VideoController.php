@@ -72,9 +72,9 @@ class VideoController extends Controller
 
     /**
      * « Pour toi » : un fil classé par pertinence, avec pagination stable.
-     *  - score = engagement (likes, commentaires, reposts, vues) / ancienneté ;
-     *  - les vidéos déjà vues sont repoussées à la fin (jamais supprimées : le fil n'est pas vide) ;
-     *  - un « seed » donne un petit mélange propre à chaque ouverture, identique d'une page à l'autre.
+     *  - les nouveautés (moins de 72 h, pas encore vues) passent d'abord, dans un ordre mélangé ;
+     *  - les autres vidéos non vues s'intercalent (1 sur 4) ; les vidéos déjà vues viennent à la fin ;
+     *  - un « seed » donne un mélange différent à chaque ouverture, identique d'une page à l'autre.
      * GET /videos/for-you?page=1&per_page=10&seed=abc123
      */
     public function forYou(Request $request)
@@ -99,21 +99,49 @@ class VideoController extends Controller
             $seenIds = array_flip(VideoView::where('user_id', $viewer->id)->pluck('video_id')->all());
         }
 
+        // Trois groupes :
+        //  A = nouveautés (moins de 72 h) pas encore vues  -> toujours en premier, mélangées entre elles
+        //  B = autres vidéos pas encore vues               -> mélangées, un peu favorisées par l'engagement
+        //  C = déjà vues                                   -> à la fin
+        // B s'intercale dans A (1 vidéo sur 4) pour que le fil ne ressemble jamais à une liste par date.
         $now = time();
-        $scored = [];
+        $groupA = [];
+        $groupB = [];
+        $groupC = [];
         foreach ($candidatesQuery->get() as $c) {
-            $engagement = $c->likes_count * 3 + $c->comments_count * 4 + $c->reposts_count * 5 + log(1 + (int) $c->views_count);
+            $jitter = (crc32($seed . ':' . $c->id) % 10000) / 10000; // 0..1, fixe pour un seed donné
             $ageHours = max(0, ($now - $c->created_at->getTimestamp()) / 3600);
-            $score = (1 + $engagement) / pow($ageHours + 2, 0.5);
-            $jitter = (crc32($seed . ':' . $c->id) % 1000) / 1000; // 0..1, fixe pour un seed donné
-            $score *= (0.5 + $jitter);
+            $engagement = $c->likes_count * 3 + $c->comments_count * 4 + $c->reposts_count * 5 + log(1 + (int) $c->views_count);
+
             if (isset($seenIds[$c->id])) {
-                $score *= 0.02;
+                $groupC[$c->id] = $jitter + 0.2 * log(1 + $engagement);
+            } elseif ($ageHours < 72) {
+                // hasard dominant, avec un léger avantage aux plus récentes
+                $groupA[$c->id] = $jitter + 0.35 * exp(-$ageHours / 24);
+            } else {
+                $groupB[$c->id] = $jitter * 1.4 + 0.12 * log(1 + $engagement);
             }
-            $scored[$c->id] = $score;
         }
-        arsort($scored);
-        $orderedIds = array_keys($scored);
+        arsort($groupA);
+        arsort($groupB);
+        arsort($groupC);
+
+        $a = array_keys($groupA);
+        $b = array_keys($groupB);
+        $orderedIds = [];
+        $ia = 0;
+        $ib = 0;
+        while ($ia < count($a) || $ib < count($b)) {
+            for ($k = 0; $k < 3 && $ia < count($a); $k++) {
+                $orderedIds[] = $a[$ia++];
+            }
+            if ($ib < count($b)) {
+                $orderedIds[] = $b[$ib++];
+            } elseif ($ia >= count($a)) {
+                break;
+            }
+        }
+        $orderedIds = array_merge($orderedIds, array_keys($groupC));
         $total = count($orderedIds);
         $pageIds = array_slice($orderedIds, ($page - 1) * $perPage, $perPage);
 
