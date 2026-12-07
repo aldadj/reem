@@ -15,6 +15,9 @@ use App\Http\Controllers\SearchController;
 use App\Http\Controllers\ConversationController;
 use App\Http\Controllers\NotificationController;
 use App\Http\Controllers\StoryController;
+use App\Http\Controllers\MusicLibraryController;
+use App\Http\Controllers\DiscoverController;
+
 
 
 /*
@@ -39,6 +42,12 @@ Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
 Route::get('/users/{id}', [UserController::class, 'show'])->whereNumber('id');
 Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById'])->whereNumber('id');
 Route::get('/users/{id}/reposted-videos', [VideoController::class, 'repostedVideosById'])->whereNumber('id');
+// whereAlpha : évite que "/trending/hashtags" soit pris pour un identifiant
+Route::get('/hashtags/{tag}/videos', [DiscoverController::class, 'hashtagVideos'])->middleware('throttle:60,1');
+Route::get('/trending/hashtags', [DiscoverController::class, 'trendingHashtags'])->middleware('throttle:60,1');
+Route::get('/trending/videos', [DiscoverController::class, 'trendingVideos'])->middleware('throttle:60,1');
+Route::get('/videos/{id}/subtitles', [DiscoverController::class, 'subtitles'])->whereNumber('id')->middleware('throttle:20,1');
+
 Route::get('/videos/{id}', [VideoController::class, 'show'])->whereNumber('id');
 Route::get('/search', [SearchController::class, 'index'])->middleware('throttle:60,1');
 Route::get('/search/suggestions', [SearchController::class, 'suggestions'])->middleware('throttle:60,1');
@@ -50,12 +59,32 @@ Route::get('/courses', [CourseController::class, 'index']);
 Route::get('/courses/{course}', [CourseController::class, 'show']);
 
 
+    // Lecture publique (le jeton, s'il existe, sert à marquer les favoris)
+Route::prefix('music')->group(function () {
+    Route::get('/trending', [MusicLibraryController::class, 'trending'])->middleware('throttle:60,1');
+    Route::get('/popular', [MusicLibraryController::class, 'popular'])->middleware('throttle:60,1');
+    Route::get('/new-releases', [MusicLibraryController::class, 'newReleases'])->middleware('throttle:60,1');
+    Route::get('/for-you', [MusicLibraryController::class, 'forYou'])->middleware('throttle:60,1');
+    Route::get('/search', [MusicLibraryController::class, 'search'])->middleware('throttle:40,1');
+    Route::get('/genres', [MusicLibraryController::class, 'genres'])->middleware('throttle:60,1');
+    Route::get('/artists', [MusicLibraryController::class, 'artists'])->middleware('throttle:60,1');
+    Route::get('/artists/{id}', [MusicLibraryController::class, 'artist'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::get('/tracks/{id}', [MusicLibraryController::class, 'track'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::get('/tracks/{id}/preview', [MusicLibraryController::class, 'preview'])->whereNumber('id')->middleware('throttle:60,1');
+    // Flux audio : uniquement avec un lien signé qui expire
+    Route::get('/audio/{id}', [MusicLibraryController::class, 'audio'])->whereNumber('id')->middleware(['signed', 'throttle:120,1'])->name('music.audio');
+});
+
 // --- ROUTES PROTÉGÉES (Sanctum) ---
 Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/comments/{id}', [CommentController::class, 'destroy'])->whereNumber('id');
     Route::delete('/messages/{id}', [ConversationController::class, 'destroyMessage'])->whereNumber('id');
     Route::post('/messages/{id}/reactions', [ConversationController::class, 'react'])->whereNumber('id');
-
+// Gestion des favoris musicaux
+    Route::get('/music/favorites', [MusicLibraryController::class, 'favorites']);
+    Route::post('/music/favorites', [MusicLibraryController::class, 'addFavorite'])->middleware('throttle:60,1');
+    Route::delete('/music/favorites/{id}', [MusicLibraryController::class, 'removeFavorite'])->whereNumber('id');
+// Gestion des stories
     Route::get('/stories', [StoryController::class, 'index']);
     Route::get('/stories/active', [StoryController::class, 'active']);
     Route::get('/stories/user/{userId}', [StoryController::class, 'forUser'])->whereNumber('userId');

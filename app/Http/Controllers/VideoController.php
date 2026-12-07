@@ -340,6 +340,10 @@ class VideoController extends Controller
                 'filter' => 'nullable|string|in:none,vintage,gray,sepia,cold,warm',
             ]);
 
+            // REEM MUSIC : on vérifie la licence AVANT d'envoyer la vidéo (un son retiré bloque la publication)
+            $musicService = app(\App\Services\MusicUsageService::class);
+            $music = $musicService->validateForPublish($request);
+
             $caption = $request->input('caption', $request->input('description', $request->input('title')));
             $title = $request->input('title');
             $description = $request->input('description');
@@ -409,7 +413,15 @@ if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
                     'video_path' => $videoUrl,
                     'thumbnail_path' => $thumbnailUrl,
                     'visibility' => $visibility,
-                ]);
+                ] + ($music ? $musicService->videoFields($music) : []));
+
+                if ($music) {
+                    try {
+                        $musicService->record($video, $music, $request->user()->id);
+                    } catch (\Throwable $e) {
+                        Log::warning('Music usage record failed: ' . $e->getMessage());
+                    }
+                }
 
                 try {
                     app(PointService::class)->addPoints($request->user(), PointService::ACTION_PUBLISH, "Publication de : " . ($video->title ?: 'nouvelle vidéo'));

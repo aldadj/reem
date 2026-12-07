@@ -19,6 +19,14 @@ class Video extends Model
         'visibility',
         'pinned_at',
         'subtitles',
+        'music_track_id',
+        'music_title',
+        'music_artist',
+        'music_cover',
+        'music_start_ms',
+        'music_end_ms',
+        'music_volume',
+        'original_volume',
     ];
 
     protected $casts = [

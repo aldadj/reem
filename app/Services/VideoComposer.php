@@ -137,7 +137,7 @@ class VideoComposer
             $this->mustRun([
                 $this->ffmpeg, '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', $merged,
-                '-stream_loop', '-1', '-i', $musicPath,
+                '-stream_loop', '-1', '-ss', number_format(max(0.0, (float) ($options['music_start_ms'] ?? 0)) / 1000, 3, '.', ''), '-i', $musicPath,
                 '-filter_complex', $graph,
                 '-map', '0:v:0', '-map', '[a]',
                 '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
