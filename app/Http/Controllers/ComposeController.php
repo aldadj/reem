@@ -96,7 +96,8 @@ class ComposeController extends Controller
 
             // REEM MUSIC : le client peut envoyer l'identifiant du morceau (le serveur a déjà le fichier,
             // et revérifie la licence) plutôt que le fichier lui-même.
-            $musicStartMs = 0.0;
+            // Point de départ dans la musique (passage choisi), pour un fichier envoyé comme pour un morceau REEM MUSIC
+            $musicStartMs = max(0.0, min((float) ($spec['music_start_ms'] ?? 0), 3600000.0));
             if ($musicPath === null && !empty($spec['music_track_id'])) {
                 $track = \App\Models\MusicTrack::playable(\App\Services\MusicUsageService::country($request))
                     ->find((int) $spec['music_track_id']);
@@ -106,7 +107,6 @@ class ComposeController extends Controller
                 }
                 $musicPath = $dir . '/music.bin';
                 copy($local, $musicPath);
-                $musicStartMs = max(0.0, min((float) ($spec['music_start_ms'] ?? 0), 3600000.0));
             }
 
             $composer->compose($clips, [

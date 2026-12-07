@@ -174,6 +174,21 @@ class MusicLibraryController extends Controller
         ]);
         $like = '%' . addcslashes(trim($data['q']), '%_\\') . '%';
 
+        // Recherche élargie : si peu de résultats chez nous, on cherche dans tout le catalogue libre Jamendo
+        // (les morceaux trouvés sont importés avec leur licence, puis proposés comme les autres). Une fois par mot / 30 min.
+        $term = mb_strtolower(trim($data['q']));
+        if ((int) $request->query('page', 1) === 1 && Cache::add('music:ext:' . md5($term), 1, 1800)) {
+            $localCount = $this->base($request)
+                ->where(function ($w) use ($like) {
+                    $op = $this->likeOp();
+                    $w->where('music_tracks.title', $op, $like)
+                        ->orWhereHas('artist', fn ($a) => $a->where('name', $op, $like));
+                })->count();
+            if ($localCount < 12) {
+                app(\App\Services\JamendoCatalog::class)->searchAndImport($data['q'], 30);
+            }
+        }
+
         return $this->listing($request, 'search', fn (Builder $q) => $this->applyGenre($request, $q)
             ->where(function ($w) use ($like) {
                 $op = $this->likeOp();
