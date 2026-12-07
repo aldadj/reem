@@ -52,6 +52,12 @@ class MusicLibraryController extends Controller
             ->with(['artist:id,name,is_verified', 'album:id,title', 'genre:id,name,slug']);
     }
 
+    /** « like » ignorant la casse : ilike sur PostgreSQL (Neon), like sur MySQL */
+    private function likeOp(): string
+    {
+        return \Illuminate\Support\Facades\DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+    }
+
     private function perPage(Request $request): int
     {
         return max(5, min((int) $request->query('per_page', 20), 40));
@@ -170,8 +176,9 @@ class MusicLibraryController extends Controller
 
         return $this->listing($request, 'search', fn (Builder $q) => $this->applyGenre($request, $q)
             ->where(function ($w) use ($like) {
-                $w->where('music_tracks.title', 'like', $like)
-                    ->orWhereHas('artist', fn ($a) => $a->where('name', 'like', $like));
+                $op = $this->likeOp();
+                $w->where('music_tracks.title', $op, $like)
+                    ->orWhereHas('artist', fn ($a) => $a->where('name', $op, $like));
             })
             ->orderByDesc('usage_count')->orderByDesc('popularity')->orderByDesc('id'));
     }
@@ -202,7 +209,7 @@ class MusicLibraryController extends Controller
             ->withCount(['tracks as tracks_count' => fn ($t) => $t->playable($country)])
             ->orderByDesc('is_verified')->orderByDesc('tracks_count')->orderBy('name');
         if ($q = trim((string) $request->query('q', ''))) {
-            $query->where('name', 'like', '%' . addcslashes($q, '%_\\') . '%');
+            $query->where('name', $this->likeOp(), '%' . addcslashes($q, '%_\\') . '%');
         }
         $p = $query->paginate($this->perPage($request));
         return response()->json([
