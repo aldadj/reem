@@ -14,7 +14,10 @@ class StoryController extends Controller
     public function index(Request $request)
     {
         $user = $request->user();
-        $authorIds = array_merge([$user->id], $user->following()->pluck('users.id')->all());
+        $followingIds = $user->following()->pluck('users.id')->all();
+        $authorIds = array_merge([$user->id], $followingIds);
+        // Amis = je les suis ET ils me suivent
+        $friendIds = array_intersect($followingIds, $user->followers()->pluck('users.id')->all());
 
         $stories = Story::with('user:id,name,username,profile_photo_path')
             ->whereIn('user_id', $authorIds)
@@ -27,7 +30,7 @@ class StoryController extends Controller
             ->pluck('story_id')
             ->all();
 
-        $groups = $stories->groupBy('user_id')->map(function ($items) use ($viewed, $user) {
+        $groups = $stories->groupBy('user_id')->map(function ($items) use ($viewed, $user, $friendIds) {
             $stories = $items->map(fn ($story) => [
                 'id' => $story->id,
                 'media_type' => $story->media_type,
@@ -43,6 +46,7 @@ class StoryController extends Controller
             return [
                 'user' => $items->first()->user,
                 'is_me' => $items->first()->user_id === $user->id,
+                'is_friend' => in_array($items->first()->user_id, $friendIds),
                 'has_unseen' => $stories->contains(fn ($story) => !$story['viewed']),
                 'latest_at' => $items->max('created_at'),
                 'stories' => $stories,
