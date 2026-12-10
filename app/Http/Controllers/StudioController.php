@@ -8,7 +8,9 @@ use App\Models\Series;
 use App\Models\Video;
 use App\Models\VideoView;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /** Reem Studio : tableau de bord du créateur + demandes de promotion. */
 class StudioController extends Controller
@@ -49,7 +51,62 @@ class StudioController extends Controller
                 'series' => Series::where('user_id', $user->id)->count(),
             ],
             'videos' => $rows,
+            'series' => $this->series($user, $ids),
         ]);
+    }
+
+    /** Courbes : nombre par jour sur les 28 derniers jours (le plus ancien en premier). */
+    private function series($user, $ids): array
+    {
+        $days = 28;
+        $from = Carbon::now()->subDays($days - 1)->startOfDay();
+        $labels = [];
+        for ($i = 0; $i < $days; $i++) {
+            $labels[] = $from->copy()->addDays($i)->toDateString();
+        }
+
+        $fill = function ($query, string $table) use ($labels, $from) {
+            $out = array_fill_keys($labels, 0);
+            try {
+                if (! Schema::hasColumn($table, 'created_at')) {
+                    return array_values($out);
+                }
+                $rows = $query->where($table . '.created_at', '>=', $from)
+                    ->select(DB::raw('DATE(' . $table . '.created_at) as d'), DB::raw('count(*) as c'))
+                    ->groupBy('d')->get();
+                foreach ($rows as $r) {
+                    $d = substr((string) $r->d, 0, 10);
+                    if (isset($out[$d])) {
+                        $out[$d] = (int) $r->c;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // une courbe vide vaut mieux qu'une erreur
+            }
+
+            return array_values($out);
+        };
+
+        $empty = array_fill(0, $days, 0);
+        $views = $likes = $comments = $followers = $empty;
+
+        if (! $ids->isEmpty()) {
+            $views = $fill(VideoView::query()->whereIn('video_id', $ids), (new VideoView)->getTable());
+            try {
+                $lm = (new Video)->likes()->getRelated();
+                $likes = $fill($lm->newQuery()->whereIn('video_id', $ids), $lm->getTable());
+                $cm = (new Video)->comments()->getRelated();
+                $comments = $fill($cm->newQuery()->whereIn('video_id', $ids), $cm->getTable());
+            } catch (\Throwable $e) {
+            }
+        }
+        try {
+            $rel = $user->followers();
+            $followers = $fill(DB::table($rel->getTable())->where($rel->getQualifiedForeignPivotKeyName(), $user->id), $rel->getTable());
+        } catch (\Throwable $e) {
+        }
+
+        return compact('labels', 'views', 'likes', 'comments', 'followers');
     }
 
     public function promotions(Request $request)
