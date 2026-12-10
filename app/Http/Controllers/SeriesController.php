@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Series;
 use App\Models\SeriesEpisode;
+use App\Models\SeriesUnlock;
+use App\Services\WalletService;
+use Illuminate\Support\Facades\DB;
 use Cloudinary\Cloudinary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -17,8 +20,12 @@ class SeriesController extends Controller
 {
     private const MAX_EPISODE_SECONDS = 120;
 
-    private function present(Series $s, bool $withEpisodes = false): array
+    private function present(Series $s, bool $withEpisodes = false, $me = null): array
     {
+        $price = (int) $s->price_coins;
+        $owner = $me && (int) $me->id === (int) $s->user_id;
+        $unlocked = $price <= 0 || $owner || ($me && SeriesUnlock::where('user_id', $me->id)->where('series_id', $s->id)->exists());
+        $free = (int) $s->free_episodes;
         $first = $s->relationLoaded('episodes') ? $s->episodes->first() : $s->episodes()->first();
         $data = [
             'id' => $s->id,
@@ -29,6 +36,9 @@ class SeriesController extends Controller
             'status' => $s->status,
             'published_at' => optional($s->published_at)->toIso8601String(),
             'views_count' => $s->views_count,
+            'price_coins' => $price,
+            'free_episodes' => $free,
+            'unlocked' => $unlocked,
             'episodes_count' => $s->episodes_count ?? $s->episodes()->count(),
             'user' => $s->user ? [
                 'id' => $s->user->id,
@@ -41,7 +51,9 @@ class SeriesController extends Controller
                 'id' => $e->id,
                 'number' => $e->number,
                 'title' => $e->title,
-                'video_path' => $e->video_path,
+                // épisode payant non débloqué : l'adresse de la vidéo n'est JAMAIS envoyée
+                'locked' => !$unlocked && $e->number > $free,
+                'video_path' => (!$unlocked && $e->number > $free) ? null : $e->video_path,
                 'thumbnail_path' => $e->thumbnail_path,
                 'duration_seconds' => $e->duration_seconds,
             ])->values();
@@ -51,12 +63,12 @@ class SeriesController extends Controller
     }
 
     // Séries publiées (public)
-    public function index()
+    public function index(Request $request)
     {
         $list = Series::where('status', 'published')->with('user:id,name,profile_photo_path')
             ->withCount('episodes')->orderByDesc('published_at')->limit(60)->get();
 
-        return response()->json($list->map(fn ($s) => $this->present($s))->values());
+        return response()->json($list->map(fn ($s) => $this->present($s, false, $request->user('sanctum')))->values());
     }
 
     // Mes séries (brouillons compris)
@@ -65,7 +77,7 @@ class SeriesController extends Controller
         $list = Series::where('user_id', $request->user()->id)->with('user:id,name,profile_photo_path')
             ->withCount('episodes')->orderByDesc('id')->get();
 
-        return response()->json($list->map(fn ($s) => $this->present($s))->values());
+        return response()->json($list->map(fn ($s) => $this->present($s, false, $request->user()))->values());
     }
 
     public function show(Request $request, int $id)
@@ -79,7 +91,7 @@ class SeriesController extends Controller
             $s->increment('views_count');
         }
 
-        return response()->json($this->present($s, true));
+        return response()->json($this->present($s, true, $me));
     }
 
     public function store(Request $request)
@@ -89,6 +101,8 @@ class SeriesController extends Controller
             'description' => 'nullable|string|max:2000',
             'season_number' => 'nullable|integer|min:1|max:50',
             'cover' => 'nullable|image|mimes:jpeg,png,jpg,webp|max:4096',
+            'price_coins' => 'nullable|integer|min:0|max:20000',
+            'free_episodes' => 'nullable|integer|min:0|max:30',
         ]);
 
         $cover = null;
@@ -103,6 +117,8 @@ class SeriesController extends Controller
             'description' => $data['description'] ?? null,
             'season_number' => $data['season_number'] ?? 1,
             'cover_path' => $cover,
+            'price_coins' => $data['price_coins'] ?? 0,
+            'free_episodes' => $data['free_episodes'] ?? 1,
             'status' => 'draft',
         ]);
         $s->load('user:id,name,profile_photo_path');
@@ -185,6 +201,41 @@ class SeriesController extends Controller
         $s->update(['status' => 'published', 'published_at' => now()]);
 
         return response()->json(['ok' => true]);
+    }
+
+    // Débloquer toute la saison avec des pièces (le créateur reçoit sa part en F CFA)
+    public function unlock(Request $request, int $id)
+    {
+        $s = Series::where('status', 'published')->findOrFail($id);
+        $me = $request->user();
+        $price = (int) $s->price_coins;
+        if ($price <= 0 || (int) $s->user_id === (int) $me->id) {
+            return response()->json(['message' => 'Cette saison est déjà accessible.'], 422);
+        }
+
+        try {
+            $balance = DB::transaction(function () use ($s, $me, $price) {
+                WalletService::lock($me->id);
+                if (SeriesUnlock::where('user_id', $me->id)->where('series_id', $s->id)->exists()) {
+                    throw new \RuntimeException('Déjà débloquée.', 422);
+                }
+                $w = WalletService::spendCoins($me->id, $price, 'series_unlock', 'Saison débloquée : ' . $s->title, 'series', $s->id);
+                SeriesUnlock::create(['user_id' => $me->id, 'series_id' => $s->id, 'coins_paid' => $price]);
+                $earn = WalletService::earningsFor($price, (float) config('payments.series_share'));
+                if ($earn > 0) {
+                    WalletService::addEarnings($s->user_id, $earn, 'series_sale', 'Saison achetée : ' . $s->title, 'series', $s->id);
+                }
+
+                return (int) $w->coins;
+            });
+        } catch (\RuntimeException $e) {
+            if (in_array($e->getCode(), [402, 422], true)) {
+                return response()->json(['message' => $e->getMessage(), 'need_coins' => $e->getCode() === 402], (int) $e->getCode());
+            }
+            throw $e;
+        }
+
+        return response()->json(['ok' => true, 'balance' => $balance]);
     }
 
     public function destroy(Request $request, int $id)

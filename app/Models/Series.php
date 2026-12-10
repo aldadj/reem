@@ -8,7 +8,7 @@ class Series extends Model
 {
     protected $table = 'series';
 
-    protected $fillable = ['user_id', 'title', 'description', 'cover_path', 'season_number', 'status', 'published_at', 'views_count'];
+    protected $fillable = ['user_id', 'title', 'description', 'cover_path', 'season_number', 'status', 'published_at', 'views_count', 'price_coins', 'free_episodes'];
 
     protected $casts = ['published_at' => 'datetime'];
 

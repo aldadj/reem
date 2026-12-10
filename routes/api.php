@@ -20,6 +20,12 @@ use App\Http\Controllers\DiscoverController;
 use App\Http\Controllers\LiveController;
 use App\Http\Controllers\SeriesController;
 use App\Http\Controllers\StudioController;
+use App\Http\Controllers\WalletController;
+use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\GiftController;
+use App\Http\Controllers\WithdrawalController;
+use App\Http\Controllers\MarketController;
+
 
 
 
@@ -37,6 +43,16 @@ Route::get('/lives', [LiveController::class, 'index']);
 Route::post('/lives/{id}/join', [LiveController::class, 'join'])->whereNumber('id');
 Route::get('/series', [SeriesController::class, 'index']);
 Route::get('/series/{id}', [SeriesController::class, 'show'])->whereNumber('id');
+
+//api de paiement
+Route::get('/gifts', [WalletController::class, 'gifts']);
+Route::get('/products', [MarketController::class, 'index']);
+Route::get('/products/{id}', [MarketController::class, 'show'])->whereNumber('id');
+// Appelées par PayDunya / le navigateur du client (pas de connexion REEM)
+Route::post('/payments/ipn', [PaymentController::class, 'ipn']);
+Route::get('/payments/return', [PaymentController::class, 'back']);
+Route::post('/webhooks/paydunya-disburse', [WithdrawalController::class, 'callback']);
+
 
 // Vidéos & Social
 Route::get('/videos', [VideoController::class, 'index']);
@@ -102,6 +118,28 @@ Route::delete('/series/{id}', [SeriesController::class, 'destroy'])->whereNumber
 Route::get('/studio/overview', [StudioController::class, 'overview']);
 Route::get('/promotions', [StudioController::class, 'promotions']);
 Route::post('/promotions', [StudioController::class, 'promote']);
+// paiement pour la promotion d'une vidéo
+Route::get('/wallet', [WalletController::class, 'show']);
+Route::get('/wallet/transactions', [WalletController::class, 'transactions']);
+Route::post('/coins/checkout', [PaymentController::class, 'checkout'])->middleware('throttle:10,1');
+Route::get('/payments/{id}', [PaymentController::class, 'show'])->whereNumber('id');
+Route::post('/gifts/send', [GiftController::class, 'send'])->middleware('throttle:60,1');
+Route::get('/withdrawals', [WithdrawalController::class, 'index']);
+Route::post('/withdrawals', [WithdrawalController::class, 'store'])->middleware('throttle:5,1');
+Route::post('/withdrawals/{id}/refresh', [WithdrawalController::class, 'refresh'])->whereNumber('id');
+
+Route::post('/series/{id}/unlock', [SeriesController::class, 'unlock'])->whereNumber('id');
+
+Route::get('/products/mine/list', [MarketController::class, 'mine']);
+Route::post('/products', [MarketController::class, 'store'])->middleware('throttle:20,1');
+Route::put('/products/{id}', [MarketController::class, 'update'])->whereNumber('id');
+Route::delete('/products/{id}', [MarketController::class, 'destroy'])->whereNumber('id');
+Route::post('/products/{id}/buy', [MarketController::class, 'buy'])->whereNumber('id')->middleware('throttle:20,1');
+Route::get('/orders/bought', [MarketController::class, 'bought']);
+Route::get('/orders/sold', [MarketController::class, 'sold']);
+Route::post('/orders/{id}/ship', [MarketController::class, 'ship'])->whereNumber('id');
+Route::post('/orders/{id}/confirm', [MarketController::class, 'confirm'])->whereNumber('id');
+Route::post('/orders/{id}/cancel', [MarketController::class, 'cancel'])->whereNumber('id');
 
 // Gestion des favoris musicaux
     Route::get('/music/favorites', [MusicLibraryController::class, 'favorites']);
