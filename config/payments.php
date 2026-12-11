@@ -2,14 +2,24 @@
 
 // Économie REEM : pièces, cadeaux, retraits, boutique. Tout se règle ici ou dans .env / Render.
 return [
-    // Clés PayDunya (tableau de bord PayDunya > Intégrer l'API)
-    'paydunya' => [
-        'mode' => env('PAYDUNYA_MODE', 'test'), // test | live
-        'master_key' => env('PAYDUNYA_MASTER_KEY'),
-        'private_key' => env('PAYDUNYA_PRIVATE_KEY'),
-        'token' => env('PAYDUNYA_TOKEN'),
-        'store_name' => env('PAYDUNYA_STORE_NAME', 'REEM'),
-    ],
+    // Paiement MANUEL par Orange Money / Moov Money (aucun papier d'entreprise nécessaire).
+    // Les clients envoient l'argent à ces numéros, puis tu valides dans l'app (Mes pièces > Administration).
+    // Réglages dans .env / Render :
+    //   PAY_NUMBER_1=76228622   PAY_NUMBER_1_OPERATOR="Orange Money"
+    //   PAY_NUMBER_2=71237267   PAY_NUMBER_2_OPERATOR="Moov Money"
+    //   PAY_ACCOUNT_NAME="Ton nom tel qu'il apparaît sur Orange/Moov Money"
+    //   ADMIN_EMAILS=ton@email.com   (séparés par des virgules : seuls ces comptes valident les paiements)
+    'receive_numbers' => array_values(array_filter([
+        ['number' => env('PAY_NUMBER_1', '76228622'), 'operator' => env('PAY_NUMBER_1_OPERATOR', 'Mobile Money')],
+        ['number' => env('PAY_NUMBER_2', '71237267'), 'operator' => env('PAY_NUMBER_2_OPERATOR', 'Mobile Money')],
+    ], fn ($n) => !empty($n['number']))),
+    'account_name' => env('PAY_ACCOUNT_NAME', ''),
+    'admin_emails' => array_values(array_filter(array_map(fn ($e) => strtolower(trim($e)), explode(',', (string) env('ADMIN_EMAILS', ''))))),
+
+    // Sécurité des achats : demandes ouvertes en même temps, et plafond d'achat par jour et par personne
+    'max_open_payments' => (int) env('MAX_OPEN_PAYMENTS', 3),
+    'daily_purchase_cap_xof' => (int) env('DAILY_PURCHASE_CAP_XOF', 50000),
+    'payment_expire_hours' => (int) env('PAYMENT_EXPIRE_HOURS', 48),
 
     // Adresse de l'application web (pour le bouton « Retourner à REEM » après un paiement)
     'front_url' => env('FRONT_URL', 'https://reem-front.pages.dev'),

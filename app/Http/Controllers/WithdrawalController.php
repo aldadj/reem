@@ -3,12 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Withdrawal;
-use App\Services\PayDunya;
 use App\Services\WalletService;
-use App\Services\WithdrawalService;
+use App\Services\ManualPayments;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
 
 class WithdrawalController extends Controller
 {
@@ -36,9 +34,6 @@ class WithdrawalController extends Controller
 
     public function store(Request $request)
     {
-        if (!PayDunya::configured()) {
-            return response()->json(['message' => 'Les retraits ne sont pas encore activés.'], 503);
-        }
         $methods = collect(config('payments.withdraw_methods'))->pluck('key')->all();
         $data = $request->validate([
             'amount' => 'required|integer|min:1',
@@ -68,7 +63,7 @@ class WithdrawalController extends Controller
         try {
             $w = DB::transaction(function () use ($me, $amount, $fee, $payout, $data, $phone) {
                 $wallet = WalletService::lock($me->id); // verrou : pas deux retraits en même temps
-                if (Withdrawal::where('user_id', $me->id)->whereIn('status', ['pending', 'processing'])->exists()) {
+                if (Withdrawal::where('user_id', $me->id)->whereIn('status', ['pending'])->exists()) {
                     throw new \RuntimeException('Un retrait est déjà en cours.', 409);
                 }
                 if ((int) $wallet->earnings < $amount) {
@@ -94,35 +89,15 @@ class WithdrawalController extends Controller
             throw $e;
         }
 
-        $w = WithdrawalService::start($w);
-
-        return response()->json($this->present($w), $w->status === 'failed' ? 422 : 201);
+        return response()->json($this->present($w), 201);
     }
 
-    // « Actualiser » : redemande l'état à PayDunya
-    public function refresh(Request $request, int $id)
+    // Annuler un retrait pas encore payé : les gains sont rendus
+    public function cancel(Request $request, int $id)
     {
         $w = Withdrawal::where('user_id', $request->user()->id)->findOrFail($id);
-        $w = WithdrawalService::refresh($w);
+        $w = ManualPayments::failWithdrawal($w->id, null, 'Annulé par toi');
 
-        return response()->json($this->present($w));
-    }
-
-    // Appelé par PayDunya quand le retrait est terminé
-    public function callback(Request $request)
-    {
-        $data = $request->input('data', $request->all());
-        if (!is_array($data) || !PayDunya::validHash($data['hash'] ?? null)) {
-            Log::warning('Webhook retrait rejeté (signature)');
-
-            return response('forbidden', 403);
-        }
-        $token = $data['token'] ?? ($data['disburse_invoice'] ?? null);
-        $w = $token ? Withdrawal::where('disburse_token', $token)->first() : null;
-        if ($w) {
-            WithdrawalService::refresh($w); // on redemande l'état réel, on ne croit pas le message
-        }
-
-        return response('ok', 200);
+        return $w ? response()->json($this->present($w)) : response()->json(['message' => 'Ce retrait n’est plus annulable.'], 409);
     }
 }

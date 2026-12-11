@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Withdrawal;
 use App\Models\WalletTransaction;
+use App\Services\ManualPayments;
 use App\Services\WalletService;
 use Illuminate\Http\Request;
 
@@ -22,7 +23,8 @@ class WalletController extends Controller
             'withdrawal_fee_percent' => (float) config('payments.withdrawal_fee_percent'),
             'withdraw_methods' => config('payments.withdraw_methods'),
             'packs' => config('payments.packs'),
-            'has_open_withdrawal' => Withdrawal::where('user_id', $request->user()->id)->whereIn('status', ['pending', 'processing'])->exists(),
+            'has_open_withdrawal' => Withdrawal::where('user_id', $request->user()->id)->whereIn('status', ['pending'])->exists(),
+            'is_admin' => ManualPayments::isAdmin($request->user()),
         ]);
     }
 
