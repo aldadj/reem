@@ -297,11 +297,16 @@ class AuthController extends Controller
             return response()->json(['message' => 'Google est injoignable. Réessaie dans un instant.'], 502);
         }
         if ($res->failed()) {
-            return response()->json(['message' => 'Jeton Google invalide ou expiré.'], 401);
+            $why = (string) ($res->json('error_description') ?? $res->json('error') ?? ('HTTP ' . $res->status()));
+            \Illuminate\Support\Facades\Log::warning('Google login refusé : ' . $res->body());
+
+            return response()->json(['message' => 'Jeton Google invalide ou expiré (' . mb_substr($why, 0, 120) . ').'], 401);
         }
         $payload = $res->json();
         if (!$audOk($payload)) {
-            return response()->json(['message' => 'Jeton Google non valide pour cette application.'], 401);
+            \Illuminate\Support\Facades\Log::warning('Google login : audience inattendue ' . ($payload['aud'] ?? '?') . ' / azp ' . ($payload['azp'] ?? '?'));
+
+            return response()->json(['message' => 'Jeton Google non valide pour cette application (aud ' . substr((string) ($payload['aud'] ?? '?'), 0, 14) . '…).'], 401);
         }
 
         $email = strtolower(trim((string) ($payload['email'] ?? '')));
