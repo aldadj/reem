@@ -265,57 +265,74 @@ class AuthController extends Controller
         return response()->json(['message' => 'Compte supprimé.']);
     }
 
+    /**
+     * Continuer avec Google : si un compte existe avec cet e-mail, on s'y connecte ; sinon on le crée.
+     * Accepte le jeton d'identité (token) ou le jeton d'accès (access_token). Dans les deux cas Google
+     * confirme pour QUELLE application le jeton a été émis : on refuse tout jeton d'une autre application.
+     */
     public function googleLogin(Request $request)
     {
         $request->validate([
-            'token' => 'required|string',
+            'token' => 'nullable|string|max:4096',
+            'access_token' => 'nullable|string|max:4096',
         ]);
-
-        $googleClientId = config('services.google.client_id');
-        if (empty($googleClientId)) {
-            return response()->json([
-                'message' => 'Google client ID non configuré sur le serveur.'
-            ], 500);
+        if (!$request->filled('token') && !$request->filled('access_token')) {
+            return response()->json(['message' => 'Jeton Google manquant.'], 422);
         }
 
-        $googleToken = $request->input('token');
-        $googleResponse = Http::get('https://oauth2.googleapis.com/tokeninfo', [
-            'id_token' => $googleToken,
-        ]);
-
-        if ($googleResponse->failed()) {
-            return response()->json([
-                'message' => 'Jeton Google invalide ou expiré.'
-            ], 401);
+        $allowed = array_values(array_filter(array_map('trim', explode(',', (string) (config('services.google.client_id') ?: env('GOOGLE_CLIENT_ID', ''))))));
+        if (empty($allowed)) {
+            return response()->json(['message' => 'Google client ID non configuré sur le serveur (variable GOOGLE_CLIENT_ID).'], 500);
         }
 
-        $payload = $googleResponse->json();
-
-        if (($payload['aud'] ?? '') !== $googleClientId) {
-            return response()->json([
-                'message' => 'Jeton Google non valide pour cette application.'
-            ], 401);
+        try {
+            if ($request->filled('token')) {
+                $res = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['id_token' => $request->input('token')]);
+                $audOk = fn ($p) => in_array($p['aud'] ?? '', $allowed, true);
+            } else {
+                $res = Http::timeout(10)->get('https://oauth2.googleapis.com/tokeninfo', ['access_token' => $request->input('access_token')]);
+                $audOk = fn ($p) => in_array($p['aud'] ?? ($p['azp'] ?? ''), $allowed, true);
+            }
+        } catch (\Throwable $e) {
+            return response()->json(['message' => 'Google est injoignable. Réessaie dans un instant.'], 502);
+        }
+        if ($res->failed()) {
+            return response()->json(['message' => 'Jeton Google invalide ou expiré.'], 401);
+        }
+        $payload = $res->json();
+        if (!$audOk($payload)) {
+            return response()->json(['message' => 'Jeton Google non valide pour cette application.'], 401);
         }
 
-        $email = $payload['email'] ?? null;
-        if (! $email) {
-            return response()->json([
-                'message' => 'Adresse email Google introuvable.'
-            ], 400);
+        $email = strtolower(trim((string) ($payload['email'] ?? '')));
+        $verified = ($payload['email_verified'] ?? false);
+        if ($email === '' || !($verified === true || $verified === 'true' || $verified === 1 || $verified === '1')) {
+            return response()->json(['message' => 'Adresse e-mail Google introuvable ou non vérifiée.'], 400);
         }
 
-        $user = User::where('email', $email)->first();
+        // Nom et photo : avec un jeton d'accès, on les demande à Google
+        $name = $payload['name'] ?? null;
+        $picture = $payload['picture'] ?? null;
+        if (!$name && $request->filled('access_token')) {
+            try {
+                $info = Http::timeout(10)->withToken($request->input('access_token'))->get('https://www.googleapis.com/oauth2/v3/userinfo')->json();
+                $name = $info['name'] ?? null;
+                $picture = $picture ?: ($info['picture'] ?? null);
+            } catch (\Throwable $e) {
+            }
+        }
 
-        if (! $user) {
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        if (!$user) {
             $user = User::create([
-                'name' => $payload['name'] ?? $email,
+                'name' => $name ?: Str::before($email, '@'),
                 'email' => $email,
-                'password' => Hash::make(Str::random(32)),
-                'profile_photo_path' => $payload['picture'] ?? null,
+                'password' => Hash::make(Str::random(40)),
+                'profile_photo_path' => $picture,
                 'signed_up_with_google' => true,
             ]);
-        } elseif (! $user->profile_photo_path && ! empty($payload['picture'])) {
-            $user->profile_photo_path = $payload['picture'];
+        } elseif (!$user->profile_photo_path && !empty($picture)) {
+            $user->profile_photo_path = $picture;
             $user->save();
         }
 
@@ -325,6 +342,7 @@ class AuthController extends Controller
             'access_token' => $token,
             'token_type' => 'Bearer',
             'user' => $user,
+            'is_new' => $user->wasRecentlyCreated,
         ], 200);
     }
 }
