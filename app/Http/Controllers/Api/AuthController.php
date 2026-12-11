@@ -276,6 +276,10 @@ class AuthController extends Controller
             'token' => 'nullable|string|max:4096',
             'access_token' => 'nullable|string|max:4096',
         ]);
+        // Tolérance : un jeton d'accès envoyé par erreur dans « token » avec le préfixe « access: » (ancienne appli)
+        if (str_starts_with((string) $request->input('token'), 'access:')) {
+            $request->merge(['access_token' => substr((string) $request->input('token'), 7), 'token' => null]);
+        }
         if (!$request->filled('token') && !$request->filled('access_token')) {
             return response()->json(['message' => 'Jeton Google manquant.'], 422);
         }
