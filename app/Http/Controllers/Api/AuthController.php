@@ -18,6 +18,9 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Support\Facades\Cache;
+use App\Services\AuthCodes;
+use App\Services\MailSender;
 use Illuminate\Validation\ValidationException;
 
 class AuthController extends Controller
@@ -30,7 +33,18 @@ class AuthController extends Controller
             'email' => 'required|string|email|max:255|unique:users',
             'password' => 'required|string|min:8',
             'profile_photo' => 'nullable|image|max:5120',
+            'phone' => 'nullable|string|max:25',
         ]);
+
+        $phone = $this->normalizePhone($request->input('phone'));
+        if ($request->filled('phone')) {
+            if (!$phone) {
+                return response()->json(['message' => 'Numéro de téléphone invalide (8 chiffres).'], 422);
+            }
+            if (User::where('phone', $phone)->exists()) {
+                return response()->json(['message' => 'Ce numéro est déjà utilisé par un autre compte.'], 422);
+            }
+        }
 
         $photoUrl = $request->file('profile_photo')
             ? $this->storeProfilePhoto($request->file('profile_photo'))
@@ -42,6 +56,9 @@ class AuthController extends Controller
             'password' => Hash::make($request->password),
             'profile_photo_path' => $photoUrl,
         ]);
+        if ($phone) {
+            $user->forceFill(['phone' => $phone])->save();
+        }
 
         $token = $user->createToken('auth_token')->plainTextToken;
 
@@ -152,6 +169,7 @@ class AuthController extends Controller
             ],
             'bio' => 'nullable|string|max:300',
             'website' => 'nullable|url|max:255',
+            'phone' => 'nullable|string|max:25',
         ], [
             'username.regex' => 'Le nom d\'utilisateur ne peut contenir que des lettres, chiffres, points et tirets bas.',
             'username.unique' => 'Ce nom d\'utilisateur est déjà pris.',
@@ -167,6 +185,22 @@ class AuthController extends Controller
             if ($request->has($field)) {
                 $value = trim((string) $request->input($field));
                 $user->{$field} = $value === '' ? null : $value;
+            }
+        }
+
+        if ($request->has('phone')) {
+            $raw = trim((string) $request->input('phone'));
+            if ($raw === '') {
+                $user->phone = null;
+            } else {
+                $phone = $this->normalizePhone($raw);
+                if (!$phone) {
+                    return response()->json(['message' => 'Numéro de téléphone invalide (8 chiffres).'], 422);
+                }
+                if (User::where('phone', $phone)->where('id', '!=', $user->id)->exists()) {
+                    return response()->json(['message' => 'Ce numéro est déjà utilisé par un autre compte.'], 422);
+                }
+                $user->phone = $phone;
             }
         }
 
@@ -333,14 +367,23 @@ class AuthController extends Controller
 
         $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
         if (!$user) {
-            $user = User::create([
-                'name' => $name ?: Str::before($email, '@'),
+            // Première connexion : on confirme l'adresse par un code envoyé à cet e-mail avant de créer le compte
+            $issued = AuthCodes::issue($email, 'google_signup', ['name' => $name ?: Str::before($email, '@'), 'picture' => $picture]);
+            if (!$issued['ok']) {
+                return response()->json(['message' => $issued['message']], 429);
+            }
+            if (!MailSender::codeMail($email, 'Ton code de confirmation REEM', 'Bienvenue sur REEM ! Confirme ton adresse e-mail pour créer ton compte.', $issued['code'])) {
+                return response()->json(['message' => 'Impossible d’envoyer l’e-mail de confirmation pour le moment. Réessaie plus tard.'], 502);
+            }
+
+            return response()->json([
+                'needs_code' => true,
+                'ticket' => $issued['ticket'],
                 'email' => $email,
-                'password' => Hash::make(Str::random(40)),
-                'profile_photo_path' => $picture,
-                'signed_up_with_google' => true,
-            ]);
-        } elseif (!$user->profile_photo_path && !empty($picture)) {
+                'message' => 'Un code de confirmation a été envoyé à ' . $email . '.',
+            ], 202);
+        }
+        if (!$user->profile_photo_path && !empty($picture)) {
             $user->profile_photo_path = $picture;
             $user->save();
         }
@@ -353,5 +396,129 @@ class AuthController extends Controller
             'user' => $user,
             'is_new' => $user->wasRecentlyCreated,
         ], 200);
+    }
+
+    // Confirmation du code reçu par e-mail : crée le compte Google
+    public function googleConfirm(Request $request)
+    {
+        $d = $request->validate(['ticket' => 'required|string|max:100', 'code' => 'required|string|max:10']);
+        $r = AuthCodes::check($d['ticket'], 'google_signup', $d['code']);
+        if (!$r['ok']) {
+            return response()->json(['message' => $r['message']], 422);
+        }
+        $row = $r['row'];
+        $email = strtolower($row->email);
+        $payload = $row->payload ?? [];
+
+        $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
+        $created = false;
+        if (!$user) {
+            $user = User::create([
+                'name' => $payload['name'] ?? Str::before($email, '@'),
+                'email' => $email,
+                'password' => Hash::make(Str::random(40)),
+                'profile_photo_path' => $payload['picture'] ?? null,
+                'signed_up_with_google' => true,
+            ]);
+            $user->forceFill(['email_verified_at' => now()])->save();
+            $created = true;
+        }
+        $token = $user->createToken('auth_token')->plainTextToken;
+
+        return response()->json([
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'user' => $user,
+            'is_new' => $created,
+        ], $created ? 201 : 200);
+    }
+
+    // Renvoyer un code (nouveau ticket à utiliser ensuite)
+    public function resendCode(Request $request)
+    {
+        $d = $request->validate(['ticket' => 'required|string|max:100']);
+        $old = AuthCodes::findByTicket($d['ticket']);
+        if (!$old) {
+            return response()->json(['message' => 'Demande expirée. Recommence depuis le début.'], 422);
+        }
+        $issued = AuthCodes::issue($old->email, $old->purpose, $old->payload ?? [], $old->user_id);
+        if (!$issued['ok']) {
+            return response()->json(['message' => $issued['message']], 429);
+        }
+        $intro = $old->purpose === 'reset' ? 'Tu as demandé à réinitialiser ton mot de passe REEM.' : 'Confirme ton adresse e-mail pour créer ton compte REEM.';
+        $subject = $old->purpose === 'reset' ? 'Ton code de récupération REEM' : 'Ton code de confirmation REEM';
+        if (!MailSender::codeMail($old->email, $subject, $intro, $issued['code'])) {
+            return response()->json(['message' => 'Impossible d’envoyer l’e-mail pour le moment.'], 502);
+        }
+
+        return response()->json(['ticket' => $issued['ticket'], 'message' => 'Nouveau code envoyé.']);
+    }
+
+    // Mot de passe oublié : par e-mail ou par numéro de téléphone du compte. Réponse identique que le compte existe ou non.
+    public function forgotPassword(Request $request)
+    {
+        $d = $request->validate(['identifier' => 'required|string|max:120']);
+        $id = trim($d['identifier']);
+        $generic = 'Si un compte correspond, un code vient d’être envoyé à l’adresse e-mail du compte.';
+
+        // Une demande par minute et par identifiant, que le compte existe ou non (n'apprend rien à un curieux)
+        if (!Cache::add('forgot:' . sha1(strtolower($id)), 1, 60)) {
+            return response()->json(['message' => 'Patiente une minute avant de redemander un code.'], 429);
+        }
+
+        $user = null;
+        if (str_contains($id, '@')) {
+            $user = User::whereRaw('LOWER(email) = ?', [strtolower($id)])->first();
+        } else {
+            $phone = $this->normalizePhone($id);
+            if ($phone) {
+                $user = User::where('phone', $phone)->first();
+            }
+        }
+
+        $ticket = Str::random(48); // faux ticket si le compte n'existe pas
+        if ($user) {
+            $issued = AuthCodes::issue(strtolower($user->email), 'reset', [], $user->id);
+            if ($issued['ok']) {
+                $ticket = $issued['ticket'];
+                MailSender::codeMail($user->email, 'Ton code de récupération REEM', 'Tu as demandé à réinitialiser ton mot de passe REEM.', $issued['code']);
+            }
+        }
+
+        return response()->json(['ticket' => $ticket, 'message' => $generic]);
+    }
+
+    public function resetPassword(Request $request)
+    {
+        $d = $request->validate([
+            'ticket' => 'required|string|max:100',
+            'code' => 'required|string|max:10',
+            'password' => 'required|string|min:8|confirmed',
+        ], ['password.min' => 'Le mot de passe doit contenir au moins 8 caractères.', 'password.confirmed' => 'Les deux mots de passe ne correspondent pas.']);
+
+        $r = AuthCodes::check($d['ticket'], 'reset', $d['code']);
+        if (!$r['ok']) {
+            return response()->json(['message' => $r['message']], 422);
+        }
+        $user = User::find($r['row']->user_id);
+        if (!$user) {
+            return response()->json(['message' => 'Code invalide ou expiré.'], 422);
+        }
+
+        $user->password = $d['password'];
+        $user->signed_up_with_google = false; // il a maintenant un mot de passe connu
+        $user->save();
+        $user->tokens()->delete();             // toutes les sessions ouvertes sont fermées
+
+        return response()->json(['message' => 'Mot de passe modifié. Tu peux te connecter.']);
+    }
+
+    // 8 chiffres du Burkina (le préfixe +226 / 00226 est retiré). Renvoie null si invalide.
+    private function normalizePhone($raw): ?string
+    {
+        $digits = preg_replace('/\D+/', '', (string) $raw);
+        $digits = preg_replace('/^(00226|226)/', '', $digits);
+
+        return preg_match('/^\d{8}$/', $digits) ? $digits : null;
     }
 }
