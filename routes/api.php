@@ -19,6 +19,7 @@ use App\Http\Controllers\MusicLibraryController;
 use App\Http\Controllers\DiscoverController;
 use App\Http\Controllers\LiveController;
 use App\Http\Controllers\SeriesController;
+use App\Http\Controllers\FeedPromoController;
 use App\Http\Controllers\StudioController;
 use App\Http\Controllers\WalletController;
 use App\Http\Controllers\PaymentController;
@@ -52,6 +53,7 @@ Route::get('/series/{id}', [SeriesController::class, 'show'])->whereNumber('id')
 
 // Paiement manuel Orange/Moov : boutique et cadeaux (publics)
 Route::get('/gifts', [WalletController::class, 'gifts']);
+Route::get('/feed/promos', [FeedPromoController::class, 'index'])->middleware('throttle:60,1');
 Route::get('/products', [MarketController::class, 'index']);
 Route::get('/products/{id}', [MarketController::class, 'show'])->whereNumber('id');
 
