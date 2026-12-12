@@ -33,6 +33,16 @@ class Story extends Model
         return $this->hasMany(StoryView::class);
     }
 
+    public function likes(): HasMany
+    {
+        return $this->hasMany(StoryLike::class);
+    }
+
+    public function comments(): HasMany
+    {
+        return $this->hasMany(StoryComment::class);
+    }
+
     // Stories encore visibles (moins de 24 h)
     public function scopeActive(Builder $query): Builder
     {

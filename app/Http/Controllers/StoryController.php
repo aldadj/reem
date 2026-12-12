@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Story;
+use App\Models\StoryComment;
+use App\Models\StoryLike;
 use App\Models\StoryView;
+use App\Models\UserNotification;
 use Cloudinary\Cloudinary;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -30,7 +33,9 @@ class StoryController extends Controller
             ->pluck('story_id')
             ->all();
 
-        $groups = $stories->groupBy('user_id')->map(function ($items) use ($viewed, $user, $friendIds) {
+        $social = self::social($stories->pluck('id')->all(), $user->id);
+
+        $groups = $stories->groupBy('user_id')->map(function ($items) use ($viewed, $user, $friendIds, $social) {
             $stories = $items->map(fn ($story) => [
                 'id' => $story->id,
                 'media_type' => $story->media_type,
@@ -41,6 +46,9 @@ class StoryController extends Controller
                 'expires_at' => $story->expires_at,
                 'viewed' => in_array($story->id, $viewed),
                 'views_count' => $story->user_id === $user->id ? $story->views()->count() : null,
+                'likes_count' => $social[$story->id]['likes_count'] ?? 0,
+                'liked' => $social[$story->id]['liked'] ?? false,
+                'comments_count' => $social[$story->id]['comments_count'] ?? 0,
             ])->values();
 
             return [
@@ -109,6 +117,8 @@ class StoryController extends Controller
             ->pluck('story_id')
             ->all();
 
+        $social = self::social($stories->pluck('id')->all(), $me);
+
         $items = $stories->map(fn ($story) => [
             'id' => $story->id,
             'media_type' => $story->media_type,
@@ -119,6 +129,9 @@ class StoryController extends Controller
             'expires_at' => $story->expires_at,
             'viewed' => in_array($story->id, $viewed),
             'views_count' => $userId === $me ? $story->views()->count() : null,
+            'likes_count' => $social[$story->id]['likes_count'] ?? 0,
+            'liked' => $social[$story->id]['liked'] ?? false,
+            'comments_count' => $social[$story->id]['comments_count'] ?? 0,
         ])->values();
 
         return response()->json([
@@ -215,6 +228,131 @@ class StoryController extends Controller
             ]);
 
         return response()->json($viewers, 200);
+    }
+
+    // J'aime / commentaires de plusieurs stories d'un coup : [story_id => [likes_count, liked, comments_count]]
+    private static function social(array $storyIds, int $me): array
+    {
+        if (empty($storyIds)) {
+            return [];
+        }
+        $likes = StoryLike::whereIn('story_id', $storyIds)->selectRaw('story_id, count(*) as c')->groupBy('story_id')->pluck('c', 'story_id');
+        $mine = StoryLike::whereIn('story_id', $storyIds)->where('user_id', $me)->pluck('story_id')->all();
+        $comments = StoryComment::whereIn('story_id', $storyIds)->selectRaw('story_id, count(*) as c')->groupBy('story_id')->pluck('c', 'story_id');
+        $out = [];
+        foreach ($storyIds as $id) {
+            $out[$id] = [
+                'likes_count' => (int) ($likes[$id] ?? 0),
+                'liked' => in_array($id, $mine),
+                'comments_count' => (int) ($comments[$id] ?? 0),
+            ];
+        }
+        return $out;
+    }
+
+    // Aimer / ne plus aimer une story
+    public function like(Request $request, int $id)
+    {
+        $story = Story::active()->findOrFail($id);
+        $user = $request->user();
+
+        $existing = StoryLike::where('story_id', $story->id)->where('user_id', $user->id)->first();
+        if ($existing) {
+            $existing->delete();
+            $liked = false;
+        } else {
+            StoryLike::firstOrCreate(['story_id' => $story->id, 'user_id' => $user->id]);
+            $liked = true;
+            if ($story->user_id !== $user->id) {
+                UserNotification::create([
+                    'user_id' => $story->user_id,
+                    'actor_id' => $user->id,
+                    'type' => 'story_like',
+                    'subject_type' => 'story',
+                    'subject_id' => $story->id,
+                    'message' => "{$user->name} a aimé votre story.",
+                    'data' => json_encode(['story_id' => $story->id]),
+                ]);
+            }
+        }
+
+        return response()->json([
+            'liked' => $liked,
+            'likes_count' => StoryLike::where('story_id', $story->id)->count(),
+        ], 200);
+    }
+
+    // Commentaires d'une story (visibles par ceux qui peuvent la voir)
+    public function comments(Request $request, int $id)
+    {
+        $story = Story::active()->findOrFail($id);
+        $me = $request->user()->id;
+
+        $rows = StoryComment::with('user:id,name,username,profile_photo_path')
+            ->where('story_id', $story->id)
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->reverse()
+            ->values()
+            ->map(fn ($c) => [
+                'id' => $c->id,
+                'body' => $c->body,
+                'created_at' => $c->created_at,
+                'user' => $c->user,
+                'can_delete' => $c->user_id === $me || $story->user_id === $me,
+            ]);
+
+        return response()->json($rows, 200);
+    }
+
+    public function addComment(Request $request, int $id)
+    {
+        $data = $request->validate(['body' => 'required|string|max:300']);
+        $body = trim($data['body']);
+        if ($body === '') {
+            return response()->json(['message' => 'Commentaire vide.'], 422);
+        }
+
+        $story = Story::active()->findOrFail($id);
+        $user = $request->user();
+
+        $comment = StoryComment::create(['story_id' => $story->id, 'user_id' => $user->id, 'body' => $body]);
+
+        if ($story->user_id !== $user->id) {
+            UserNotification::create([
+                'user_id' => $story->user_id,
+                'actor_id' => $user->id,
+                'type' => 'story_comment',
+                'subject_type' => 'story',
+                'subject_id' => $story->id,
+                'message' => "{$user->name} a commenté votre story : " . mb_substr($body, 0, 80),
+                'data' => json_encode(['story_id' => $story->id, 'comment_id' => $comment->id]),
+            ]);
+        }
+
+        return response()->json([
+            'id' => $comment->id,
+            'body' => $comment->body,
+            'created_at' => $comment->created_at,
+            'user' => $user->only(['id', 'name', 'username', 'profile_photo_path']),
+            'can_delete' => true,
+            'comments_count' => StoryComment::where('story_id', $story->id)->count(),
+        ], 201);
+    }
+
+    public function deleteComment(Request $request, int $id, int $commentId)
+    {
+        $story = Story::findOrFail($id);
+        $comment = StoryComment::where('story_id', $story->id)->findOrFail($commentId);
+        $me = $request->user()->id;
+
+        if ($comment->user_id !== $me && $story->user_id !== $me) {
+            return response()->json(['message' => 'Action non autorisée.'], 403);
+        }
+        $comment->delete();
+
+        return response()->json(['message' => 'Commentaire supprimé'], 200);
     }
 
     // Supprime le fichier chez Cloudinary (sans bloquer si ça échoue)

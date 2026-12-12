@@ -315,6 +315,9 @@ class MusicLibraryController extends Controller
             'Content-Type' => 'audio/mpeg',
             'Accept-Ranges' => 'bytes',
             'Cache-Control' => 'private, max-age=3600',
+            // Le lien est déjà signé : on autorise le navigateur (site web) à télécharger le fichier
+            'Access-Control-Allow-Origin' => '*',
+            'Access-Control-Expose-Headers' => 'Content-Length, Content-Range, Accept-Ranges',
         ]);
     }
 

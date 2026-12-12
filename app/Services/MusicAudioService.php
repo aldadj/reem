@@ -23,10 +23,17 @@ class MusicAudioService
     {
         $minutes = (int) config('music.signed_url_minutes', 20);
         $expires = now()->addMinutes($minutes);
-        return [
-            URL::temporarySignedRoute('music.audio', $expires, ['id' => $track->id]),
-            $expires,
-        ];
+        // Lien signé « relatif » (la signature ne dépend ni du http/https ni du nom de domaine, qui varient
+        // derrière le proxy de Render), puis on le complète avec l'adresse publique en https.
+        $path = URL::temporarySignedRoute('music.audio', $expires, ['id' => $track->id], false);
+        $root = rtrim((string) config('app.url'), '/');
+        if ($root === '' || str_contains($root, 'localhost') || str_contains($root, '127.0.0.1')) {
+            $root = request()->getSchemeAndHttpHost();
+        }
+        if (!str_contains($root, 'localhost') && !str_contains($root, '127.0.0.1')) {
+            $root = preg_replace('#^http://#i', 'https://', $root);
+        }
+        return [$root . $path, $expires];
     }
 
     public function filePath(MusicTrack $track): string

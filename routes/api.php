@@ -97,7 +97,7 @@ Route::prefix('music')->group(function () {
     Route::get('/tracks/{id}', [MusicLibraryController::class, 'track'])->whereNumber('id')->middleware('throttle:60,1');
     Route::get('/tracks/{id}/preview', [MusicLibraryController::class, 'preview'])->whereNumber('id')->middleware('throttle:60,1');
     // Flux audio : uniquement avec un lien signé qui expire
-    Route::get('/audio/{id}', [MusicLibraryController::class, 'audio'])->whereNumber('id')->middleware(['signed', 'throttle:120,1'])->name('music.audio');
+    Route::get('/audio/{id}', [MusicLibraryController::class, 'audio'])->whereNumber('id')->middleware(['signed:relative', 'throttle:120,1'])->name('music.audio');
 });
 
 // --- ROUTES PROTÉGÉES (Sanctum) ---
@@ -169,6 +169,10 @@ Route::post('/promotions', [StudioController::class, 'promote']);
     Route::delete('/stories/{id}', [StoryController::class, 'destroy'])->whereNumber('id');
     Route::post('/stories/{id}/view', [StoryController::class, 'view'])->whereNumber('id');
     Route::get('/stories/{id}/viewers', [StoryController::class, 'viewers'])->whereNumber('id');
+    Route::post('/stories/{id}/like', [StoryController::class, 'like'])->whereNumber('id')->middleware('throttle:120,1');
+    Route::get('/stories/{id}/comments', [StoryController::class, 'comments'])->whereNumber('id');
+    Route::post('/stories/{id}/comments', [StoryController::class, 'addComment'])->whereNumber('id')->middleware('throttle:30,1');
+    Route::delete('/stories/{id}/comments/{commentId}', [StoryController::class, 'deleteComment'])->whereNumber(['id', 'commentId']);
     // Gestion Profil
     Route::get('/user', function (Request $request) { return $request->user(); });
     Route::post('/user/profile-photo', [AuthController::class, 'updateProfile']);
