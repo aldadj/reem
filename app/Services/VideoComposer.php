@@ -137,7 +137,7 @@ class VideoComposer
             $this->mustRun([
                 $this->ffmpeg, '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', $merged,
-                '-stream_loop', '-1', '-ss', number_format(max(0.0, (float) ($options['music_start_ms'] ?? 0)) / 1000, 3, '.', ''), '-i', $musicPath,
+                '-stream_loop', '-1', '-i', $musicPath,
                 '-filter_complex', $graph,
                 '-map', '0:v:0', '-map', '[a]',
                 '-c:v', 'copy', '-c:a', 'aac', '-b:a', '160k',
@@ -176,6 +176,10 @@ class VideoComposer
         if ($look !== null) {
             $parts[] = $look;
         }
+        $extra = $this->lookExtras($options['look'] ?? []);
+        if ($extra !== null) {
+            $parts[] = $extra;
+        }
         $parts[] = 'fps=30';
         $parts[] = 'format=yuv420p';
 
@@ -198,7 +202,9 @@ class VideoComposer
 
         $parts = [];
         if ($sepia) {
-            $parts[] = 'colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131:0';
+            $m = (float) $this->num($f['sepia_mix'] ?? 1, 0, 1);
+            $l = fn ($id, $sp) => number_format($id + ($sp - $id) * $m, 3, '.', '');
+            $parts[] = 'colorchannelmixer=' . $l(1, .393) . ':' . $l(0, .769) . ':' . $l(0, .189) . ':0:' . $l(0, .349) . ':' . $l(1, .686) . ':' . $l(0, .168) . ':0:' . $l(0, .272) . ':' . $l(0, .534) . ':' . $l(1, .131) . ':0';
         }
         if (!$sepia && ($sat != 1 || $contrast != 1 || $brightness != 0)) {
             $parts[] = "eq=contrast={$contrast}:brightness={$brightness}:saturation={$sat}";
@@ -216,6 +222,72 @@ class VideoComposer
         }
         if ($grain > 0) {
             $parts[] = "noise=alls={$grain}:allf=t";
+        }
+
+        return $parts ? implode(',', $parts) : null;
+    }
+
+    /**
+     * Intensité, effets et réglages (équivalent de `ReemLook.ffmpeg`, partie hors filtre de base).
+     * Uniquement des nombres bornés envoyés par l'application ; aucun texte libre n'arrive dans la commande.
+     */
+    public function lookExtras(array $l): ?string
+    {
+        if (!$l) {
+            return null;
+        }
+        $n = fn ($k, $min, $max) => (float) $this->num($l[$k] ?? 0, $min, $max);
+        $parts = [];
+
+        // Réglages (mêmes formules que ReemAdjust.asFilter)
+        $adj = $this->lookFilter([
+            'sat' => 1 + $n('adj_saturation', -1, 1),
+            'contrast' => 1 + $n('adj_contrast', -1, 1) * 0.5,
+            'brightness' => $n('adj_brightness', -1, 1) * 0.2 + $n('adj_exposure', -1, 1) * 0.25,
+            'r' => 1 + $n('adj_temperature', -1, 1) * 0.12,
+            'b' => 1 - $n('adj_temperature', -1, 1) * 0.12,
+        ]);
+        if ($adj !== null) {
+            $parts[] = $adj;
+        }
+
+        // Lumière chaude / froide
+        $w = $n('light_warm', 0, 1);
+        $c = $n('light_cool', 0, 1);
+        if ($w > 0 || $c > 0) {
+            $light = $this->lookFilter([
+                'r' => 1 + 0.12 * $w - 0.08 * $c,
+                'g' => 1 + 0.02 * $w,
+                'b' => 1 - 0.1 * $w + 0.12 * $c,
+                'brightness' => 0.03 * max($w, $c),
+            ]);
+            if ($light !== null) {
+                $parts[] = $light;
+            }
+        }
+
+        // Zoom fixe (jusqu'à x1,3)
+        $zoom = $n('zoom', 0, 1);
+        if ($zoom > 0.02) {
+            $z = number_format(1 + 0.3 * $zoom, 3, '.', '');
+            $parts[] = "scale=trunc(iw*{$z}/2)*2:trunc(ih*{$z}/2)*2,crop=trunc(iw/{$z}/2)*2:trunc(ih/{$z}/2)*2";
+        }
+        // Flou doux et adoucissement
+        $soften = max(0, min(1.5, $n('blur', 0, 1) * 0.9 + $n('soften', 0, 1) * 0.5));
+        if ($soften > 0.02) {
+            $parts[] = 'unsharp=13:13:-' . number_format($soften, 2, '.', '') . ':13:13:0';
+        }
+        $clarity = $n('clarity', 0, 1);
+        if ($clarity > 0.02) {
+            $parts[] = 'unsharp=5:5:' . number_format(0.3 + $clarity * 1.2, 2, '.', '') . ':5:5:0';
+        }
+        $v = $n('vignette', 0, 1);
+        if ($v >= 0.12) {
+            $parts[] = 'vignette=PI/' . number_format(2 + 3 * $v, 2, '.', '');
+        }
+        $g = (int) round($n('grain', 0, 1) * 20);
+        if ($g > 0) {
+            $parts[] = "noise=alls={$g}:allf=t";
         }
 
         return $parts ? implode(',', $parts) : null;

@@ -94,23 +94,7 @@ class ComposeController extends Controller
                 $musicPath = $dir . '/music.bin';
             }
 
-            // REEM MUSIC : le client peut envoyer l'identifiant du morceau (le serveur a déjà le fichier,
-            // et revérifie la licence) plutôt que le fichier lui-même.
-            // Point de départ dans la musique (passage choisi), pour un fichier envoyé comme pour un morceau REEM MUSIC
-            $musicStartMs = max(0.0, min((float) ($spec['music_start_ms'] ?? 0), 3600000.0));
-            if ($musicPath === null && !empty($spec['music_track_id'])) {
-                $track = \App\Models\MusicTrack::playable(\App\Services\MusicUsageService::country($request))
-                    ->find((int) $spec['music_track_id']);
-                $local = $track ? app(\App\Services\MusicAudioService::class)->ensureLocal($track) : null;
-                if (!$local) {
-                    return response()->json(['message' => "Ce son n'est plus disponible. Choisis-en un autre."], 422);
-                }
-                $musicPath = $dir . '/music.bin';
-                copy($local, $musicPath);
-            }
-
             $composer->compose($clips, [
-                'music_start_ms' => $musicStartMs,
                 'mute' => !empty($spec['mute']),
                 'original_volume' => $spec['original_volume'] ?? 1,
                 'music_volume' => $spec['music_volume'] ?? 1,
@@ -119,6 +103,7 @@ class ComposeController extends Controller
                 'pan_x' => $spec['pan_x'] ?? 0,
                 'pan_y' => $spec['pan_y'] ?? 0,
                 'filter' => is_array($spec['filter'] ?? null) ? $spec['filter'] : [],
+                'look' => is_array($spec['look'] ?? null) ? $spec['look'] : [],
             ], $musicPath, $output);
 
             // On lit le résultat puis on nettoie tout le dossier
