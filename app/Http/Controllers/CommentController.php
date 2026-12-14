@@ -48,6 +48,12 @@ class CommentController extends Controller
             'parent_id' => 'nullable|integer|exists:comments,id',
         ]);
 
+        // Filtre anti-insultes / anti-spam : le commentaire refusé n'est jamais enregistré
+        $blocked = \App\Services\CommentModerator::check($data['comment'], $request->user()->id, 'video');
+        if ($blocked) {
+            return response()->json(['message' => $blocked], 422);
+        }
+
         $parent = null;
         if (!empty($data['parent_id'])) {
             $parent = Comment::where('video_id', $videoId)->findOrFail($data['parent_id']);

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Models\ProductLike;
 use App\Models\Series;
 use App\Services\WalletService;
 use Illuminate\Http\Request;
@@ -17,6 +18,7 @@ class FeedPromoController extends Controller
     public function index(Request $request)
     {
         $promos = [];
+        $me = $request->user('sanctum');
 
         $products = Product::with('seller:id,name,profile_photo_path')
             ->where('status', 'active')->where('stock', '>', 0)
@@ -35,6 +37,8 @@ class FeedPromoController extends Controller
                 'price_coins' => (int) ceil($p->price_xof / WalletService::coinValue()),
                 'images' => $images,
                 'city' => $p->city,
+                'likes_count' => ProductLike::where('product_id', $p->id)->count(),
+                'liked' => $me ? ProductLike::where('product_id', $p->id)->where('user_id', $me->id)->exists() : false,
                 'seller' => $p->seller ? [
                     'id' => $p->seller->id,
                     'name' => $p->seller->name,
@@ -86,5 +90,25 @@ class FeedPromoController extends Controller
         }
 
         return response()->json(['promos' => $out]);
+    }
+
+    /** Aimer / ne plus aimer un article (bascule). */
+    public function like(Request $request, int $id)
+    {
+        $product = Product::findOrFail($id);
+        $user = $request->user();
+        $existing = ProductLike::where('product_id', $product->id)->where('user_id', $user->id)->first();
+        if ($existing) {
+            $existing->delete();
+            $liked = false;
+        } else {
+            ProductLike::firstOrCreate(['product_id' => $product->id, 'user_id' => $user->id]);
+            $liked = true;
+        }
+
+        return response()->json([
+            'liked' => $liked,
+            'likes_count' => ProductLike::where('product_id', $product->id)->count(),
+        ]);
     }
 }

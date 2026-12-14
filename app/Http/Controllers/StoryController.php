@@ -317,6 +317,11 @@ class StoryController extends Controller
         $story = Story::active()->findOrFail($id);
         $user = $request->user();
 
+        $blocked = \App\Services\CommentModerator::check($body, $user->id, 'story');
+        if ($blocked) {
+            return response()->json(['message' => $blocked], 422);
+        }
+
         $comment = StoryComment::create(['story_id' => $story->id, 'user_id' => $user->id, 'body' => $body]);
 
         if ($story->user_id !== $user->id) {

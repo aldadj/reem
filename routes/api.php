@@ -136,6 +136,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/products', [MarketController::class, 'store'])->middleware('throttle:20,1');
     Route::put('/products/{id}', [MarketController::class, 'update'])->whereNumber('id');
     Route::delete('/products/{id}', [MarketController::class, 'destroy'])->whereNumber('id');
+    Route::post('/products/{id}/like', [FeedPromoController::class, 'like'])->whereNumber('id')->middleware('throttle:60,1');
     Route::post('/products/{id}/buy', [MarketController::class, 'buy'])->whereNumber('id')->middleware('throttle:20,1');
     Route::get('/orders/bought', [MarketController::class, 'bought']);
     Route::get('/orders/sold', [MarketController::class, 'sold']);
