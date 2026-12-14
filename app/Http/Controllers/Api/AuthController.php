@@ -367,21 +367,16 @@ class AuthController extends Controller
 
         $user = User::whereRaw('LOWER(email) = ?', [$email])->first();
         if (!$user) {
-            // Première connexion : on confirme l'adresse par un code envoyé à cet e-mail avant de créer le compte
-            $issued = AuthCodes::issue($email, 'google_signup', ['name' => $name ?: Str::before($email, '@'), 'picture' => $picture]);
-            if (!$issued['ok']) {
-                return response()->json(['message' => $issued['message']], 429);
-            }
-            if (!MailSender::codeMail($email, 'Ton code de confirmation REEM', 'Bienvenue sur REEM ! Confirme ton adresse e-mail pour créer ton compte.', $issued['code'])) {
-                return response()->json(['message' => 'Impossible d’envoyer l’e-mail de confirmation pour le moment. Réessaie plus tard.'], 502);
-            }
-
-            return response()->json([
-                'needs_code' => true,
-                'ticket' => $issued['ticket'],
+            // Première connexion : Google a déjà confirmé cette adresse (email_verified) → on crée le compte tout de suite,
+            // sans code par e-mail.
+            $user = User::create([
+                'name' => $name ?: Str::before($email, '@'),
                 'email' => $email,
-                'message' => 'Un code de confirmation a été envoyé à ' . $email . '.',
-            ], 202);
+                'password' => Hash::make(Str::random(40)),
+                'profile_photo_path' => $picture ?: null,
+                'signed_up_with_google' => true,
+            ]);
+            $user->forceFill(['email_verified_at' => now()])->save();
         }
         if (!$user->profile_photo_path && !empty($picture)) {
             $user->profile_photo_path = $picture;
