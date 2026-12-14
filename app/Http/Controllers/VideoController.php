@@ -88,7 +88,7 @@ class VideoController extends Controller
             ->where(function ($visibility) {
                 $visibility->whereNull('visibility')->orWhere('visibility', 'public');
             })
-            ->select('id', 'user_id', 'views_count', 'created_at')
+            ->select('id', 'user_id', 'views_count', 'created_at', 'description')
             ->withCount(['likes', 'comments', 'reposts'])
             ->orderByDesc('created_at')
             ->limit(500);
@@ -108,18 +108,28 @@ class VideoController extends Controller
         $groupA = [];
         $groupB = [];
         $groupC = [];
-        foreach ($candidatesQuery->get() as $c) {
+        $candidates = $candidatesQuery->get();
+        $stats = \App\Services\FeedRanker::stats($candidates->pluck('id')->all());
+        $profile = \App\Services\FeedRanker::profile($viewer?->id);
+        foreach ($candidates as $c) {
             $jitter = (crc32($seed . ':' . $c->id) % 10000) / 10000; // 0..1, fixe pour un seed donné
             $ageHours = max(0, ($now - $c->created_at->getTimestamp()) / 3600);
             $engagement = $c->likes_count * 3 + $c->comments_count * 4 + $c->reposts_count * 5 + log(1 + (int) $c->views_count);
 
+            // Qualité mesurée (temps regardé, engagement, abandons) + test auprès d'un petit groupe + goûts du spectateur
+            $s = $stats[$c->id] ?? null;
+            $quality = \App\Services\FeedRanker::quality($s, (int) $c->likes_count, (int) $c->comments_count, (int) $c->reposts_count);
+            $boost = \App\Services\FeedRanker::boost($s, $quality);
+            $personal = \App\Services\FeedRanker::personal($profile, (int) $c->user_id, (string) $c->description);
+            $viral = $quality !== null && $quality >= \App\Services\FeedRanker::VIRAL_QUALITY;
+
             if (isset($seenIds[$c->id])) {
-                $groupC[$c->id] = $jitter + 0.2 * log(1 + $engagement);
-            } elseif ($ageHours < 72) {
-                // hasard dominant, avec un léger avantage aux plus récentes
-                $groupA[$c->id] = $jitter + 0.35 * exp(-$ageHours / 24);
+                $groupC[$c->id] = $jitter + 0.2 * log(1 + $engagement) + 0.5 * $personal;
+            } elseif ($ageHours < 72 || $viral) {
+                // nouveautés ET vidéos qui marchent : hasard + récence + qualité + goûts
+                $groupA[$c->id] = $jitter + 0.35 * exp(-$ageHours / 24) + $boost + $personal;
             } else {
-                $groupB[$c->id] = $jitter * 1.4 + 0.12 * log(1 + $engagement);
+                $groupB[$c->id] = $jitter * 1.4 + 0.12 * log(1 + $engagement) + $boost + $personal;
             }
         }
         arsort($groupA);
@@ -185,25 +195,12 @@ class VideoController extends Controller
             return response()->json(['message' => 'Vidéo introuvable'], 404);
         }
 
-        // Chaque visionnage par un autre utilisateur compte +1 (même personne, même vidéo,
-        // plusieurs fois). Le propriétaire ne gonfle pas ses propres vues, et un petit délai
-        // anti-doublon (5 s) évite qu'un double appel réseau compte deux fois.
-        $counted = true;
-        if ($viewer && $viewer->id === $video->user_id) {
-            $counted = false;
-        } else {
-            $who = $viewer ? 'u' . $viewer->id : 'ip' . $request->ip();
-            $counted = Cache::add('view:' . $who . ':' . $video->id, 1, 5);
-        }
-        if ($counted) {
-            $video->increment('views_count');
-            if ($viewer) {
-                // « déjà vue » (sert au fil Pour toi) : une seule ligne par personne
-                VideoView::firstOrCreate(['video_id' => $video->id, 'user_id' => $viewer->id]);
-            }
-        }
+        // Règle unique de comptage (voir App\Services\ViewPolicy) : une vue par utilisateur et par vidéo ;
+        // visiteur anonyme : une par appareil/IP et par heure. L'appel arrive après 2 s de lecture réelle.
+        $device = (string) $request->input('device_id', '');
+        \App\Services\ViewPolicy::count($video, $viewer?->id, $device !== '' ? substr($device, 0, 64) : (string) $request->ip());
 
-        return response()->json(['views_count' => (int) $video->fresh()->views_count], 200);
+        return response()->json(['views_count' => (int) DB::table('videos')->where('id', $video->id)->value('views_count')], 200);
     }
 
     /**

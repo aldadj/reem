@@ -64,6 +64,7 @@ Route::get('/music', [MusicController::class, 'index'])->middleware('throttle:60
 Route::get('/music/{id}/audio', [MusicController::class, 'audio'])->whereNumber('id')->middleware('throttle:60,1');
 Route::get('/videos/for-you', [VideoController::class, 'forYou']);
 Route::post('/videos/{id}/view', [VideoController::class, 'recordView'])->whereNumber('id')->middleware('throttle:120,1');
+Route::post('/videos/events', [\App\Http\Controllers\VideoEventController::class, 'store'])->middleware('throttle:60,1');
 Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
 // whereNumber : évite que "/users/following" soit pris pour un identifiant
 Route::get('/users/{id}', [UserController::class, 'show'])->whereNumber('id');
@@ -136,7 +137,6 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/products', [MarketController::class, 'store'])->middleware('throttle:20,1');
     Route::put('/products/{id}', [MarketController::class, 'update'])->whereNumber('id');
     Route::delete('/products/{id}', [MarketController::class, 'destroy'])->whereNumber('id');
-    Route::post('/products/{id}/like', [FeedPromoController::class, 'like'])->whereNumber('id')->middleware('throttle:60,1');
     Route::post('/products/{id}/buy', [MarketController::class, 'buy'])->whereNumber('id')->middleware('throttle:20,1');
     Route::get('/orders/bought', [MarketController::class, 'bought']);
     Route::get('/orders/sold', [MarketController::class, 'sold']);
