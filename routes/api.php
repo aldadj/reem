@@ -144,21 +144,26 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/orders/{id}/confirm', [MarketController::class, 'confirm'])->whereNumber('id');
     Route::post('/orders/{id}/cancel', [MarketController::class, 'cancel'])->whereNumber('id');
     
+    // Gestion des préférences de flux (feed)
+    Route::post('/feed/not-interested', [\App\Http\Controllers\FeedPreferenceController::class, 'notInterested'])->middleware('throttle:60,1'); 
+    
+    //gestion des lives
+    Route::post('/lives', [LiveController::class, 'start'])->middleware('throttle:20,1');
+    Route::post('/lives/{id}/heartbeat', [LiveController::class, 'heartbeat'])->whereNumber('id');
+    Route::post('/lives/{id}/end', [LiveController::class, 'end'])->whereNumber('id');
 
-Route::post('/lives', [LiveController::class, 'start'])->middleware('throttle:20,1');
-Route::post('/lives/{id}/heartbeat', [LiveController::class, 'heartbeat'])->whereNumber('id');
-Route::post('/lives/{id}/end', [LiveController::class, 'end'])->whereNumber('id');
+    // Gestion des séries
+    Route::get('/series/mine/list', [SeriesController::class, 'mine']);
+    Route::post('/series', [SeriesController::class, 'store']);
+    Route::post('/series/{id}/episodes', [SeriesController::class, 'addEpisode'])->whereNumber('id');
+    Route::delete('/series/{id}/episodes/{episodeId}', [SeriesController::class, 'removeEpisode'])->whereNumber('id')->whereNumber('episodeId');
+    Route::post('/series/{id}/publish', [SeriesController::class, 'publish'])->whereNumber('id');
+    Route::delete('/series/{id}', [SeriesController::class, 'destroy'])->whereNumber('id');
 
-Route::get('/series/mine/list', [SeriesController::class, 'mine']);
-Route::post('/series', [SeriesController::class, 'store']);
-Route::post('/series/{id}/episodes', [SeriesController::class, 'addEpisode'])->whereNumber('id');
-Route::delete('/series/{id}/episodes/{episodeId}', [SeriesController::class, 'removeEpisode'])->whereNumber('id')->whereNumber('episodeId');
-Route::post('/series/{id}/publish', [SeriesController::class, 'publish'])->whereNumber('id');
-Route::delete('/series/{id}', [SeriesController::class, 'destroy'])->whereNumber('id');
-
-Route::get('/studio/overview', [StudioController::class, 'overview']);
-Route::get('/promotions', [StudioController::class, 'promotions']);
-Route::post('/promotions', [StudioController::class, 'promote']);
+    // Gestion du studio (statistiques, promotions)
+    Route::get('/studio/overview', [StudioController::class, 'overview']);
+    Route::get('/promotions', [StudioController::class, 'promotions']);
+    Route::post('/promotions', [StudioController::class, 'promote']);
 
 // Gestion des favoris musicaux
     Route::get('/music/favorites', [MusicLibraryController::class, 'favorites']);

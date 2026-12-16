@@ -96,6 +96,16 @@ class VideoController extends Controller
         $seenIds = [];
         if ($viewer) {
             $candidatesQuery->where('user_id', '!=', $viewer->id);
+            // « Pas intéressé » / « Ne plus voir ce créateur »
+            $hidden = \Illuminate\Support\Facades\DB::table('feed_hides')->where('user_id', $viewer->id)->get(['kind', 'target_id']);
+            $hiddenVideos = $hidden->where('kind', 'video')->pluck('target_id')->all();
+            $hiddenCreators = $hidden->where('kind', 'creator')->pluck('target_id')->all();
+            if ($hiddenVideos) {
+                $candidatesQuery->whereNotIn('id', $hiddenVideos);
+            }
+            if ($hiddenCreators) {
+                $candidatesQuery->whereNotIn('user_id', $hiddenCreators);
+            }
             $seenIds = array_flip(VideoView::where('user_id', $viewer->id)->pluck('video_id')->all());
         }
 
