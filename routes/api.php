@@ -225,6 +225,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);
+    Route::post('/notifications/{id}/archive', [NotificationController::class, 'archive'])->whereNumber('id');
+    Route::post('/notifications/{id}/restore', [NotificationController::class, 'restore'])->whereNumber('id');
     Route::delete('/notifications/{id}', [NotificationController::class, 'destroy'])->whereNumber('id');
     Route::delete('/notifications', [NotificationController::class, 'clear']);
 

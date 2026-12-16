@@ -21,11 +21,13 @@ class UserNotification extends Model
         'message',
         'data',
         'read_at',
+        'archived_at',
     ];
 
     protected $casts = [
         'data' => 'array',
         'read_at' => 'datetime',
+        'archived_at' => 'datetime',
     ];
 
     protected static function booted(): void
