@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 
 /**
  * Cerveau léger du fil « Pour toi » (pas d'IA lourde : quelques requêtes et du calcul, pour tenir dans 512 Mo).
@@ -22,12 +23,17 @@ class FeedRanker
         if (!$ids) {
             return [];
         }
-        $out = [];
-        foreach (DB::table('video_stats')->whereIn('video_id', $ids)->get() as $r) {
-            $out[$r->video_id] = $r;
-        }
+        sort($ids);
+        $key = 'feed:rank:stats:' . md5(implode(',', $ids));
 
-        return $out;
+        return Cache::remember($key, 20, function () use ($ids) {
+            $out = [];
+            foreach (DB::table('video_stats')->whereIn('video_id', $ids)->get() as $r) {
+                $out[$r->video_id] = $r;
+            }
+
+            return $out;
+        });
     }
 
     /** Qualité 0..1 d'une vidéo, ou null tant qu'elle n'a pas assez d'affichages. */
@@ -63,16 +69,18 @@ class FeedRanker
         if (!$userId) {
             return $p;
         }
-        $p['follows'] = array_flip(DB::table('follows')->where('follower_id', $userId)->limit(2000)->pluck('following_id')->all());
-        $now = time();
-        $rows = DB::table('user_affinities')->where('user_id', $userId)->orderByDesc('updated_at')->limit(400)->get();
-        foreach ($rows as $r) {
-            $days = max(0, ($now - strtotime((string) $r->updated_at)) / 86400);
-            $score = $r->score * pow(0.5, $days / self::HALF_LIFE_DAYS);
-            $p[$r->kind][$r->item] = $score;
-        }
+        return Cache::remember("feed:rank:profile:{$userId}", 30, function () use ($userId, $p) {
+            $p['follows'] = array_flip(DB::table('follows')->where('follower_id', $userId)->limit(2000)->pluck('following_id')->all());
+            $now = time();
+            $rows = DB::table('user_affinities')->where('user_id', $userId)->orderByDesc('updated_at')->limit(400)->get();
+            foreach ($rows as $r) {
+                $days = max(0, ($now - strtotime((string) $r->updated_at)) / 86400);
+                $score = $r->score * pow(0.5, $days / self::HALF_LIFE_DAYS);
+                $p[$r->kind][$r->item] = $score;
+            }
 
-        return $p;
+            return $p;
+        });
     }
 
     /** Bonus de personnalisation d'une vidéo pour ce spectateur. */

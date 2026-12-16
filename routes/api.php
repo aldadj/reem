@@ -222,6 +222,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/conversations/{id}', [ConversationController::class, 'show']);
     Route::post('/conversations/{id}/messages', [ConversationController::class, 'sendMessage']);
     Route::delete('/conversations/{id}', [ConversationController::class, 'destroy']);
+    Route::post('/conversations/{id}/archive', [ConversationController::class, 'archive'])->whereNumber('id');
+    Route::post('/conversations/{id}/restore', [ConversationController::class, 'restore'])->whereNumber('id');
     Route::get('/notifications', [NotificationController::class, 'index']);
     Route::post('/notifications/{id}/read', [NotificationController::class, 'markAsRead']);
     Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead']);

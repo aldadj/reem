@@ -13,9 +13,16 @@ class ConversationController extends Controller
     public function index(Request $request)
     {
         $userId = $request->user()->id;
+        $archived = $request->boolean('archived');
 
         $conversations = Conversation::whereHas('participants', function ($query) use ($userId) {
             $query->where('user_id', $userId);
+        })
+        ->whereHas('participants', function ($query) use ($userId, $archived) {
+            $query->where('users.id', $userId);
+            $archived
+                ? $query->whereNotNull('conversation_user.archived_at')
+                : $query->whereNull('conversation_user.archived_at');
         })
         ->with(['participants', 'messages' => function ($query) {
             $query->latest()->limit(1);
@@ -28,12 +35,23 @@ class ConversationController extends Controller
     
     public function show(Request $request, int $id)
     {
-        $conversation = Conversation::with(['participants', 'messages.sender', 'messages.replyTo.sender', 'messages.reactions'])
-            ->where('id', $id)
+        $conversation = Conversation::where('id', $id)
             ->whereHas('participants', function ($query) use ($request) {
                 $query->where('user_id', $request->user()->id);
             })
             ->firstOrFail();
+
+        $newlyRead = Message::where('conversation_id', $conversation->id)
+            ->where('sender_id', '!=', $request->user()->id)
+            ->whereNull('read_at')
+            ->update(['read_at' => now()]);
+        if ($newlyRead > 0) {
+            $conversation->participants()->updateExistingPivot($request->user()->id, [
+                'last_read_at' => now(),
+            ]);
+        }
+
+        $conversation->load(['participants', 'messages.sender', 'messages.replyTo.sender', 'messages.reactions']);
 
         return response()->json($conversation, 200);
     }
@@ -125,6 +143,32 @@ class ConversationController extends Controller
         }
 
         return response()->json(['message' => 'Discussion supprimée'], 200);
+    }
+
+    public function archive(Request $request, int $id)
+    {
+        $conversation = Conversation::where('id', $id)
+            ->whereHas('participants', fn ($query) => $query->where('users.id', $request->user()->id))
+            ->firstOrFail();
+
+        $conversation->participants()->updateExistingPivot($request->user()->id, [
+            'archived_at' => now(),
+        ]);
+
+        return response()->json(['message' => 'Discussion archivée'], 200);
+    }
+
+    public function restore(Request $request, int $id)
+    {
+        $conversation = Conversation::where('id', $id)
+            ->whereHas('participants', fn ($query) => $query->where('users.id', $request->user()->id))
+            ->firstOrFail();
+
+        $conversation->participants()->updateExistingPivot($request->user()->id, [
+            'archived_at' => null,
+        ]);
+
+        return response()->json(['message' => 'Discussion restaurée'], 200);
     }
 
     // Supprimer un de ses messages (pour tout le monde)

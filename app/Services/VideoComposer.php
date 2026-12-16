@@ -321,6 +321,12 @@ class VideoComposer
         }
     }
 
+    /** Accepte une source musicale audio ou une vidéo qui contient une piste audio. */
+    public function sourceHasAudio(string $path): bool
+    {
+        return $this->hasAudio($path);
+    }
+
     private function mustRun(array $args, string $expectedOutput): void
     {
         [$code, , $err] = $this->run($args);

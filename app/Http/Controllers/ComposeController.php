@@ -87,8 +87,12 @@ class ComposeController extends Controller
             $musicPath = null;
             $music = $request->file('music');
             if ($music && $music->isValid()) {
-                if (!str_starts_with((string) $music->getMimeType(), 'audio/')) {
-                    return response()->json(['message' => 'Fichier audio non pris en charge.'], 422);
+                $musicMime = (string) $music->getMimeType();
+                if (!str_starts_with($musicMime, 'audio/') && !str_starts_with($musicMime, 'video/')) {
+                    return response()->json(['message' => 'Fichier audio ou vidéo non pris en charge.'], 422);
+                }
+                if (!$composer->sourceHasAudio($music->getRealPath())) {
+                    return response()->json(['message' => 'Cette source ne contient pas de piste audio.'], 422);
                 }
                 $music->move($dir, 'music.bin');
                 $musicPath = $dir . '/music.bin';
