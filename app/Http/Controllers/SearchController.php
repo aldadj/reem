@@ -2,15 +2,12 @@
 
 namespace App\Http\Controllers;
 
-use App\Http\Controllers\Concerns\AnnotatesVideos;
 use App\Models\User;
 use App\Models\Video;
 use Illuminate\Http\Request;
 
 class SearchController extends Controller
 {
-    use AnnotatesVideos;
-
     // GET /search?q=...&type=top|users|videos|hashtags
     public function index(Request $request)
     {
@@ -28,7 +25,7 @@ class SearchController extends Controller
             $result['users'] = $this->searchUsers($term, $viewer, $type === 'top' ? 5 : 30);
         }
         if (in_array($type, ['top', 'videos'], true)) {
-            $result['videos'] = $this->searchVideos($term, $viewer, $type === 'top' ? 12 : 40);
+            $result['videos'] = $this->searchVideos($term, $viewer, $type === 'top' ? 12 : 24);
         }
         if (in_array($type, ['top', 'hashtags'], true)) {
             $result['hashtags'] = $this->collectHashtags(ltrim($term, '#'), $type === 'top' ? 5 : 30);
@@ -92,7 +89,7 @@ class SearchController extends Controller
         $like = $this->like($term);
 
         $videos = $this->publicOnly(
-            Video::with('user')->withCount(['likes', 'comments']),
+            Video::with('user:id,name,username,profile_photo_path,is_verified'),
             $viewer
         )
             ->where(function ($query) use ($like) {
@@ -100,12 +97,9 @@ class SearchController extends Controller
                     ->orWhere('description', 'like', $like)
                     ->orWhereHas('user', fn ($user) => $user->where('name', 'like', $like));
             })
-            ->orderByDesc('likes_count')
             ->orderByDesc('created_at')
             ->limit($limit)
             ->get();
-
-        $this->annotateFollowState($videos, $viewer);
 
         return $videos;
     }
