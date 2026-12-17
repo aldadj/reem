@@ -112,6 +112,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     Route::get('/wallet', [WalletController::class, 'show']);
     Route::get('/wallet/transactions', [WalletController::class, 'transactions']);
+    Route::delete('/wallet/transactions', [WalletController::class, 'clearTransactions']);
+    Route::delete('/wallet/transactions/{id}', [WalletController::class, 'hideTransaction'])->whereNumber('id');
     Route::post('/coins/checkout', [PaymentController::class, 'checkout'])->middleware('throttle:10,1');
     Route::post('/payments/{id}/submit', [PaymentController::class, 'submit'])->whereNumber('id')->middleware('throttle:10,1');
     Route::post('/payments/{id}/cancel', [PaymentController::class, 'cancel'])->whereNumber('id');
