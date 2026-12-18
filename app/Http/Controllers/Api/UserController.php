@@ -58,6 +58,36 @@ class UserController extends Controller
         ] + ($currentUser && $currentUser->id === $user->id ? ['email' => $user->email] : []), 200);
     }
 
+    /** Notifie les profils consultés volontairement par un membre actif. */
+    public function trackProfileView(Request $request, int $id)
+    {
+        $viewer = $request->user();
+        $profile = User::findOrFail($id);
+        if ((int) $viewer->id === (int) $profile->id || $viewer->following()->count() < 2) {
+            return response()->json(['notified' => false]);
+        }
+
+        $alreadyNotified = UserNotification::where('user_id', $profile->id)
+            ->where('actor_id', $viewer->id)
+            ->where('type', 'profile_view')
+            ->where('created_at', '>=', now()->subDay())
+            ->exists();
+
+        if (!$alreadyNotified) {
+            UserNotification::create([
+                'user_id' => $profile->id,
+                'actor_id' => $viewer->id,
+                'type' => 'profile_view',
+                'subject_type' => 'user',
+                'subject_id' => $profile->id,
+                'message' => "{$viewer->name} a consulté votre profil.",
+                'data' => ['user_id' => $viewer->id, 'profile_id' => $profile->id],
+            ]);
+        }
+
+        return response()->json(['notified' => !$alreadyNotified]);
+    }
+
     public function toggleFollow(Request $request, int $id)
     {
         $user = $request->user();

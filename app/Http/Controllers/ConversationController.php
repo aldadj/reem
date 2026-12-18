@@ -7,6 +7,7 @@ use App\Models\Message;
 use App\Models\User;
 use Illuminate\Http\Request;
 use App\Models\MessageReaction;
+use Cloudinary\Cloudinary;
 
 class ConversationController extends Controller
 {
@@ -125,6 +126,42 @@ class ConversationController extends Controller
 
     }
 
+    public function sendVoiceMessage(Request $request, int $id)
+    {
+        $conversation = Conversation::whereHas('participants', function ($query) use ($request, $id) {
+            $query->where('conversation_id', $id)->where('user_id', $request->user()->id);
+        })->firstOrFail();
+
+        $data = $request->validate([
+            'audio' => 'required|file|mimes:wav,webm,ogg|max:10240',
+            'duration_seconds' => 'required|integer|min:1|max:120',
+        ]);
+        $upload = (new Cloudinary())->uploadApi()->upload($request->file('audio')->getRealPath(), [
+            'resource_type' => 'video',
+            'folder' => 'reem/messages/voice',
+        ]);
+
+        $message = Message::create([
+            'conversation_id' => $conversation->id,
+            'sender_id' => $request->user()->id,
+            'body' => 'REEM_AUDIO:' . json_encode([
+                'audio_url' => $upload['secure_url'],
+                'duration_seconds' => (int) $data['duration_seconds'],
+            ]),
+        ]);
+        $conversation->touch();
+
+        $sender = $request->user();
+        foreach ($conversation->participants()->where('users.id', '!=', $sender->id)->pluck('users.id') as $otherId) {
+            \App\Services\PushService::toUser((int) $otherId, $sender->name, 'a envoyé un message vocal', [
+                'type' => 'message',
+                'conversation_id' => $conversation->id,
+            ]);
+        }
+
+        return response()->json($message->load('sender', 'replyTo.sender', 'reactions'), 201);
+    }
+
     // Supprime la discussion pour l'utilisateur (l'autre personne la garde).
     // Quand plus personne n'y participe, elle est effacée définitivement.
     public function destroy(Request $request, int $id)
@@ -172,6 +209,27 @@ class ConversationController extends Controller
     }
 
     // Supprimer un de ses messages (pour tout le monde)
+public function togglePin(Request $request, int $id)
+{
+    $message = Message::whereHas('conversation.participants', function ($query) use ($request) {
+        $query->where('users.id', $request->user()->id);
+    })->findOrFail($id);
+
+    if ($message->deleted_at) {
+        return response()->json(['message' => 'Ce message a ete supprime.'], 422);
+    }
+
+    $pin = !$message->is_pinned;
+    if ($pin) {
+        Message::where('conversation_id', $message->conversation_id)
+            ->where('id', '!=', $message->id)
+            ->update(['is_pinned' => false]);
+    }
+    $message->update(['is_pinned' => $pin]);
+
+    return response()->json(['id' => $message->id, 'is_pinned' => $pin]);
+}
+
 public function destroyMessage(Request $request, int $id)
 {
     $message = Message::where('id', $id)->where('sender_id', $request->user()->id)->firstOrFail();

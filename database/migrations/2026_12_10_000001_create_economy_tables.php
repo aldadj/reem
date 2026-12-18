@@ -55,7 +55,7 @@ return new class extends Migration
             $table->unsignedSmallInteger('quantity')->default(1);
             $table->unsignedInteger('coins');
             $table->unsignedInteger('earnings_xof');
-            $table->string('target_type', 8);
+            $table->string('target_type', 16);
             $table->unsignedBigInteger('target_id');
             $table->timestamps();
             $table->index(['receiver_id', 'id']);

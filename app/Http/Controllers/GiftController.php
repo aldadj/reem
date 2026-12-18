@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\GiftEvent;
 use App\Models\Live;
+use App\Models\Series;
 use App\Models\Video;
 use App\Services\WalletService;
 use Illuminate\Http\Request;
@@ -16,7 +17,7 @@ class GiftController extends Controller
     {
         $data = $request->validate([
             'gift' => 'required|string|max:24',
-            'target_type' => 'required|in:live,video',
+            'target_type' => 'required|in:live,video,series',
             'target_id' => 'required|integer',
             'quantity' => 'nullable|integer|min:1|max:99',
         ]);
@@ -33,12 +34,18 @@ class GiftController extends Controller
                 return response()->json(['message' => 'Ce live est terminé.'], 404);
             }
             $receiverId = (int) $live->user_id;
-        } else {
+        } elseif ($data['target_type'] === 'video') {
             $video = Video::find($data['target_id']);
             if (!$video) {
                 return response()->json(['message' => 'Vidéo introuvable.'], 404);
             }
             $receiverId = (int) $video->user_id;
+        } else {
+            $series = Series::where('status', 'published')->find($data['target_id']);
+            if (!$series) {
+                return response()->json(['message' => 'Mini-drama introuvable.'], 404);
+            }
+            $receiverId = (int) $series->user_id;
         }
         if ($receiverId === (int) $me->id) {
             return response()->json(['message' => 'Tu ne peux pas t’envoyer un cadeau.'], 422);

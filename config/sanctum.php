@@ -50,7 +50,8 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Les jetons d'appareil expirent après 30 jours; l'utilisateur peut se reconnecter.
+    'expiration' => (int) env('SANCTUM_TOKEN_EXPIRATION', 43200),
 
     /*
     |--------------------------------------------------------------------------

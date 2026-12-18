@@ -39,9 +39,9 @@ use App\Http\Controllers\AdminPaymentController;
 */
 
 // --- ROUTES PUBLIQUES ---
-Route::post('/register', [AuthController::class, 'register']);
-Route::post('/login', [AuthController::class, 'login']);
-Route::post('/google-login', [AuthController::class, 'googleLogin']);
+Route::post('/register', [AuthController::class, 'register'])->middleware('throttle:5,1');
+Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:5,1');
+Route::post('/google-login', [AuthController::class, 'googleLogin'])->middleware('throttle:10,1');
 Route::post('/google-confirm', [AuthController::class, 'googleConfirm'])->middleware('throttle:10,1');
 Route::post('/auth/code/resend', [AuthController::class, 'resendCode'])->middleware('throttle:6,1');
 Route::post('/password/forgot', [AuthController::class, 'forgotPassword'])->middleware('throttle:6,1');
@@ -56,6 +56,7 @@ Route::get('/gifts', [WalletController::class, 'gifts']);
 Route::get('/feed/promos', [FeedPromoController::class, 'index'])->middleware('throttle:60,1');
 Route::get('/products', [MarketController::class, 'index']);
 Route::get('/products/{id}', [MarketController::class, 'show'])->whereNumber('id');
+Route::get('/feed/{type}/{id}/comments', [FeedPromoController::class, 'comments'])->whereIn('type', ['product', 'series'])->whereNumber('id');
 
 
 // Vidéos & Social
@@ -105,9 +106,14 @@ Route::prefix('music')->group(function () {
 
 // --- ROUTES PROTÉGÉES (Sanctum) ---
 Route::middleware('auth:sanctum')->group(function () {
+    Route::post('/logout', function (Request $request) {
+        $request->user()->currentAccessToken()?->delete();
+        return response()->json(['message' => 'Déconnexion effectuée.']);
+    })->middleware('throttle:10,1');
     Route::delete('/comments/{id}', [CommentController::class, 'destroy'])->whereNumber('id');
     Route::delete('/messages/{id}', [ConversationController::class, 'destroyMessage'])->whereNumber('id');
     Route::post('/messages/{id}/reactions', [ConversationController::class, 'react'])->whereNumber('id');
+    Route::post('/messages/{id}/pin', [ConversationController::class, 'togglePin'])->whereNumber('id')->middleware('throttle:60,1');
     Route::get('/lives/mine', [LiveController::class, 'mine']);
 
     Route::get('/wallet', [WalletController::class, 'show']);
@@ -137,6 +143,12 @@ Route::middleware('auth:sanctum')->group(function () {
     
     Route::get('/products/mine/list', [MarketController::class, 'mine']);
     Route::post('/products', [MarketController::class, 'store'])->middleware('throttle:20,1');
+    Route::post('/products/{id}/like', [FeedPromoController::class, 'like'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::post('/feed/{type}/{id}/favorite', [FeedPromoController::class, 'toggleFavorite'])->whereIn('type', ['product', 'series'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::post('/feed/{type}/{id}/comments', [FeedPromoController::class, 'addComment'])->whereIn('type', ['product', 'series'])->whereNumber('id')->middleware('throttle:30,1');
+    Route::post('/series/{id}/like', [FeedPromoController::class, 'likeSeries'])->whereNumber('id')->middleware('throttle:60,1');
+    Route::post('/series/{id}/favorite', [FeedPromoController::class, 'toggleFavorite'])->defaults('type', 'series')->whereNumber('id')->middleware('throttle:60,1');
+    Route::post('/series/{id}/comments', [FeedPromoController::class, 'addComment'])->defaults('type', 'series')->whereNumber('id')->middleware('throttle:30,1');
     Route::put('/products/{id}', [MarketController::class, 'update'])->whereNumber('id');
     Route::delete('/products/{id}', [MarketController::class, 'destroy'])->whereNumber('id');
     Route::post('/products/{id}/buy', [MarketController::class, 'buy'])->whereNumber('id')->middleware('throttle:20,1');
@@ -191,6 +203,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/user/password', [AuthController::class, 'changePassword']);
     Route::delete('/user', [AuthController::class, 'deleteAccount']);
     Route::get('/users/search', [UserController::class, 'search']);
+    Route::post('/users/{id}/profile-view', [UserController::class, 'trackProfileView'])->whereNumber('id')->middleware('throttle:30,1');
     Route::post('/users/{id}/follow', [UserController::class, 'toggleFollow']);
     Route::get('/users/following', [UserController::class, 'following']);
     Route::get('/users/friends', [UserController::class, 'friends']);
@@ -208,21 +221,22 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/videos/friends', [VideoController::class, 'friends']);
     Route::get('/videos/following', [VideoController::class, 'following']);
     Route::post('/compose', [ComposeController::class, 'compose'])->middleware('throttle:10,1');
-    Route::post('/videos', [VideoController::class, 'store']);
+    Route::post('/videos', [VideoController::class, 'store'])->middleware('throttle:10,60');
     Route::delete('/videos/{id}', [VideoController::class, 'destroy']);
-    Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike']);
+    Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike'])->middleware('throttle:60,1');
     Route::post('/videos/{id}/pin', [VideoController::class, 'togglePin']);
     Route::post('/videos/{id}/report', [VideoController::class, 'report'])->middleware('throttle:20,1');
     Route::post('/comments/{id}/like', [CommentController::class, 'toggleLike']);
-    Route::post('/videos/{id}/favorite', [VideoController::class, 'toggleFavorite']);
+    Route::post('/videos/{id}/favorite', [VideoController::class, 'toggleFavorite'])->middleware('throttle:60,1');
     Route::post('/videos/{id}/repost', [VideoController::class, 'toggleRepost'])->whereNumber('id');
-    Route::post('/videos/{videoId}/comments', [CommentController::class, 'store']);
+    Route::post('/videos/{videoId}/comments', [CommentController::class, 'store'])->middleware('throttle:30,1');
     
     // Messagerie & Notifications
     Route::get('/conversations', [ConversationController::class, 'index']);
     Route::post('/conversations', [ConversationController::class, 'store']);
     Route::get('/conversations/{id}', [ConversationController::class, 'show']);
     Route::post('/conversations/{id}/messages', [ConversationController::class, 'sendMessage']);
+    Route::post('/conversations/{id}/voice', [ConversationController::class, 'sendVoiceMessage'])->whereNumber('id')->middleware('throttle:10,1');
     Route::delete('/conversations/{id}', [ConversationController::class, 'destroy']);
     Route::post('/conversations/{id}/archive', [ConversationController::class, 'archive'])->whereNumber('id');
     Route::post('/conversations/{id}/restore', [ConversationController::class, 'restore'])->whereNumber('id');

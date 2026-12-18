@@ -18,11 +18,13 @@ class Message extends Model
         'read_at',
         'reply_to_id',
         'deleted_at',
+        'is_pinned',
     ];
 
     protected $casts = [
         'read_at' => 'datetime',
         'deleted_at' => 'datetime',
+        'is_pinned' => 'boolean',
     ];
 
     public function conversation(): BelongsTo
