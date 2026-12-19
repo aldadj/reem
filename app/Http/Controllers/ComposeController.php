@@ -73,12 +73,13 @@ class ComposeController extends Controller
                 if ($end - $start < 300) {
                     return response()->json(['message' => "Durée invalide (clip n°" . ($i + 1) . ').'], 422);
                 }
-                $totalMs += $end - $start;
+                $speed = $isImage ? 1.0 : max(0.3, min(3.0, (float) ($item['speed'] ?? 1)));
+                $totalMs += ($end - $start) / $speed;
 
                 // Nom choisi par le serveur : jamais celui du client
                 $path = $dir . '/in_' . $i . '.bin';
                 $file->move($dir, 'in_' . $i . '.bin');
-                $clips[] = ['path' => $path, 'is_image' => $isImage, 'start_ms' => $start, 'end_ms' => $end];
+                $clips[] = ['path' => $path, 'is_image' => $isImage, 'start_ms' => $start, 'end_ms' => $end, 'speed' => $speed];
             }
             if ($totalMs > self::MAX_TOTAL_MS) {
                 return response()->json(['message' => 'La vidéo finale dépasse 5 minutes.'], 422);

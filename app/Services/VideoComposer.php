@@ -70,6 +70,11 @@ class VideoComposer
             foreach ($clips as $i => $clip) {
                 $seconds = max(0.3, ($clip['end_ms'] - $clip['start_ms']) / 1000);
                 $secondsText = number_format($seconds, 3, '.', '');
+                // Vitesse (0,3x à 3x) : la durée de sortie change, pas celle lue dans le fichier
+                $speed = $clip['is_image'] ? 1.0 : max(0.3, min(3.0, (float) ($clip['speed'] ?? 1)));
+                $outText = number_format($seconds / $speed, 3, '.', '');
+                $vSpeed = $speed == 1.0 ? '' : 'setpts=PTS/' . number_format($speed, 4, '.', '') . ',';
+                $aSpeed = $speed == 1.0 ? '' : ',' . $this->atempoChain($speed);
                 $segment = "{$tmpDir}/seg_{$stamp}_{$i}.mp4";
                 $temporary[] = $segment;
 
@@ -82,14 +87,14 @@ class VideoComposer
                     array_push($args, '-ss', $start, '-t', $secondsText, '-i', $clip['path']);
                     $useOriginal = !$mute && $this->hasAudio($clip['path']);
                     $graph = $useOriginal
-                        ? "[0:v:0]{$vf}[v];[0:a:0]{$audioFormat}[a]"
-                        : "[0:v:0]{$vf}[v];{$silence},atrim=duration={$secondsText}[a]";
+                        ? "[0:v:0]{$vSpeed}{$vf}[v];[0:a:0]{$audioFormat}{$aSpeed}[a]"
+                        : "[0:v:0]{$vSpeed}{$vf}[v];{$silence},atrim=duration={$outText}[a]";
                 }
                 array_push(
                     $args,
                     '-filter_complex', $graph,
                     '-map', '[v]', '-map', '[a]',
-                    '-t', $secondsText,
+                    '-t', $outText,
                     '-c:v', $this->vcodec, '-preset', 'veryfast', '-crf', '26', '-pix_fmt', 'yuv420p',
                     '-c:a', 'aac', '-b:a', '128k', '-ar', '44100', '-ac', '2',
                     '-movflags', '+faststart',
@@ -150,6 +155,22 @@ class VideoComposer
                 }
             }
         }
+    }
+
+    /** atempo n'accepte que 0,5 à 2 : on enchaîne plusieurs filtres pour 0,3x et 3x. */
+    private function atempoChain(float $speed): string
+    {
+        $parts = [];
+        while ($speed > 2.0) {
+            $parts[] = 'atempo=2.0';
+            $speed /= 2.0;
+        }
+        while ($speed < 0.5) {
+            $parts[] = 'atempo=0.5';
+            $speed /= 0.5;
+        }
+        $parts[] = 'atempo=' . number_format($speed, 4, '.', '');
+        return implode(',', $parts);
     }
 
     /** Chaîne de filtres vidéo (recadrage + look), construite uniquement à partir de nombres bornés. */
