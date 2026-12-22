@@ -97,16 +97,9 @@ class VideoController extends Controller
         if ($viewer) {
             $candidatesQuery->where('user_id', '!=', $viewer->id);
             // « Pas intéressé » / « Ne plus voir ce créateur »
-            // Protégé : si la table n'existe pas encore (migration non lancée), le fil ne doit jamais tomber en panne
-            $hiddenVideos = [];
-            $hiddenCreators = [];
-            try {
-                $hidden = \Illuminate\Support\Facades\DB::table('feed_hides')->where('user_id', $viewer->id)->get(['kind', 'target_id']);
-                $hiddenVideos = $hidden->where('kind', 'video')->pluck('target_id')->all();
-                $hiddenCreators = $hidden->where('kind', 'creator')->pluck('target_id')->all();
-            } catch (\Throwable $e) {
-                report($e);
-            }
+            $hidden = \Illuminate\Support\Facades\DB::table('feed_hides')->where('user_id', $viewer->id)->get(['kind', 'target_id']);
+            $hiddenVideos = $hidden->where('kind', 'video')->pluck('target_id')->all();
+            $hiddenCreators = $hidden->where('kind', 'creator')->pluck('target_id')->all();
             if ($hiddenVideos) {
                 $candidatesQuery->whereNotIn('id', $hiddenVideos);
             }
@@ -126,15 +119,8 @@ class VideoController extends Controller
         $groupB = [];
         $groupC = [];
         $candidates = $candidatesQuery->get();
-        // Statistiques et goûts : optionnels. Sans eux (tables absentes, erreur), on classe quand même les vidéos.
-        try {
-            $stats = \App\Services\FeedRanker::stats($candidates->pluck('id')->all());
-            $profile = \App\Services\FeedRanker::profile($viewer?->id);
-        } catch (\Throwable $e) {
-            report($e);
-            $stats = [];
-            $profile = ['follows' => [], 'author' => [], 'tag' => []];
-        }
+        $stats = \App\Services\FeedRanker::stats($candidates->pluck('id')->all());
+        $profile = \App\Services\FeedRanker::profile($viewer?->id);
         foreach ($candidates as $c) {
             $jitter = (crc32($seed . ':' . $c->id) % 10000) / 10000; // 0..1, fixe pour un seed donné
             $ageHours = max(0, ($now - $c->created_at->getTimestamp()) / 3600);
@@ -376,6 +362,16 @@ class VideoController extends Controller
 $uploadOptions = [
     'resource_type' => 'video',
     'folder' => 'reem/videos',
+    // Version légère (720 px, H.264) préparée dès l'envoi : la lecture démarre vite.
+    // Doit rester identique à kReemVideoTransform côté application (lib/utils/video_url.dart).
+    'eager' => [[
+        'crop' => 'limit',
+        'format' => 'mp4',
+        'quality' => 'auto:eco',
+        'video_codec' => 'h264',
+        'width' => 720,
+    ]],
+    'eager_async' => true,
 ];
 
 // Découpe côté serveur (web/ordinateur) : Cloudinary ne garde que la partie choisie
