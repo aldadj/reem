@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\User;
 use App\Models\Video;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SearchController extends Controller
 {
@@ -42,6 +43,12 @@ class SearchController extends Controller
         ], 200);
     }
 
+    // Neon / PostgreSQL : « like » tient compte des majuscules, pas « ilike »
+    private function op(): string
+    {
+        return DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+    }
+
     private function like(string $term): string
     {
         return '%' . addcslashes($term, '%_\\') . '%';
@@ -61,11 +68,15 @@ class SearchController extends Controller
     {
         $like = $this->like(ltrim($term, '@#'));
         $followingIds = $viewer ? $viewer->following()->pluck('users.id')->all() : [];
+        $followerIds = $viewer ? $viewer->followers()->pluck('users.id')->all() : [];
 
         return User::query()
             ->when($viewer, fn ($query) => $query->where('id', '!=', $viewer->id))
             ->where(function ($query) use ($like) {
-                $query->where('name', 'like', $like)->orWhere('username', 'like', $like);
+                $op = $this->op();
+                $query->where('name', $op, $like)
+                    ->orWhere('username', $op, $like)
+                    ->orWhere('bio', $op, $like);
             })
             ->withCount('followers')
             ->orderByDesc('followers_count')
@@ -79,29 +90,40 @@ class SearchController extends Controller
                 'bio' => $user->bio,
                 'followers_count' => $user->followers_count,
                 'is_following' => in_array($user->id, $followingIds),
+                'follows_me' => in_array($user->id, $followerIds),
             ])
             ->values()
             ->all();
     }
 
+    // Cherche dans tout ce qui a été écrit à la publication : titre, description (hashtags compris),
+    // musique, nom et pseudo du créateur, et les commentaires. Chaque mot tapé doit se retrouver quelque part.
     private function searchVideos(string $term, $viewer, int $limit)
     {
-        $like = $this->like($term);
+        $op = $this->op();
+        $words = preg_split('/\s+/u', trim(ltrim($term, '#@')), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+        $words = array_slice($words, 0, 5);
 
-        $videos = $this->publicOnly(
+        $query = $this->publicOnly(
             Video::with('user:id,name,username,profile_photo_path,is_verified'),
             $viewer
-        )
-            ->where(function ($query) use ($like) {
-                $query->where('title', 'like', $like)
-                    ->orWhere('description', 'like', $like)
-                    ->orWhereHas('user', fn ($user) => $user->where('name', 'like', $like));
-            })
-            ->orderByDesc('created_at')
-            ->limit($limit)
-            ->get();
+        );
 
-        return $videos;
+        foreach ($words as $word) {
+            $like = $this->like($word);
+            $query->where(function ($q) use ($like, $op) {
+                $q->where('title', $op, $like)
+                    ->orWhere('description', $op, $like)
+                    ->orWhere('music_title', $op, $like)
+                    ->orWhere('music_artist', $op, $like)
+                    ->orWhereHas('user', fn ($user) => $user
+                        ->where('name', $op, $like)
+                        ->orWhere('username', $op, $like))
+                    ->orWhereHas('comments', fn ($comment) => $comment->where('comment', $op, $like));
+            });
+        }
+
+        return $query->orderByDesc('created_at')->limit($limit)->get();
     }
 
     // Hashtags lus dans les titres et descriptions des vidéos publiques récentes
@@ -120,7 +142,7 @@ class SearchController extends Controller
         if ($needle !== '') {
             $like = '%#' . addcslashes($needle, '%_\\') . '%';
             $query->where(function ($text) use ($like) {
-                $text->where('title', 'like', $like)->orWhere('description', 'like', $like);
+                $text->where('title', $this->op(), $like)->orWhere('description', $this->op(), $like);
             });
         }
         if ($days) {

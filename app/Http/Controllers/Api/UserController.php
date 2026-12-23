@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\UserNotification;
 use App\Models\Video;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class UserController extends Controller
 {
@@ -176,5 +177,97 @@ class UserController extends Controller
             $friends->sortByDesc(fn ($friend) => $lastContact[$friend->id] ?? 0)->values()->all(),
             200
         );
+    }
+
+    /**
+     * GET /users/{id}/connections?type=following|followers|friends|suggested&q=
+     * Listes « Suivis / Abonnés / Amis / Suggestions » d'un profil (avec ou sans connexion).
+     */
+    public function connections(Request $request, int $id)
+    {
+        $target = User::findOrFail($id);
+        $viewer = $request->user('sanctum');
+
+        $type = (string) $request->query('type', 'followers');
+        if (!in_array($type, ['following', 'followers', 'friends', 'suggested'], true)) {
+            $type = 'followers';
+        }
+        $term = trim((string) $request->query('q', ''));
+
+        $followingIds = $target->following()->pluck('users.id');
+        $followerIds = $target->followers()->pluck('users.id');
+        $friendIds = $followingIds->intersect($followerIds)->values();
+
+        $counts = [
+            'following' => $followingIds->count(),
+            'followers' => $followerIds->count(),
+            'friends' => $friendIds->count(),
+        ];
+
+        if ($type === 'following') {
+            $ids = $followingIds->all();
+        } elseif ($type === 'followers') {
+            $ids = $followerIds->all();
+        } elseif ($type === 'friends') {
+            $ids = $friendIds->all();
+        } else {
+            // Suggestions : les comptes suivis par les personnes que je suis, puis les plus populaires
+            $base = $viewer ?? $target;
+            $mine = $base->following()->pluck('users.id')->all();
+            $exclude = array_values(array_unique(array_merge($mine, [$base->id, $target->id])));
+
+            $ids = [];
+            if (!empty($mine)) {
+                $ids = DB::table('follows')
+                    ->whereIn('follower_id', $mine)
+                    ->whereNotIn('following_id', $exclude)
+                    ->select('following_id', DB::raw('count(*) as c'))
+                    ->groupBy('following_id')
+                    ->orderByDesc('c')
+                    ->limit(40)
+                    ->pluck('following_id')
+                    ->all();
+            }
+            if (count($ids) < 30) {
+                $popular = DB::table('follows')
+                    ->whereNotIn('following_id', array_merge($exclude, $ids))
+                    ->select('following_id', DB::raw('count(*) as c'))
+                    ->groupBy('following_id')
+                    ->orderByDesc('c')
+                    ->limit(30 - count($ids))
+                    ->pluck('following_id')
+                    ->all();
+                $ids = array_merge($ids, $popular);
+            }
+        }
+
+        $op = DB::connection()->getDriverName() === 'pgsql' ? 'ilike' : 'like';
+        $users = User::query()
+            ->whereIn('id', $ids)
+            ->when($term !== '', function ($query) use ($term, $op) {
+                $like = '%' . addcslashes(ltrim($term, '@'), '%_\\') . '%';
+                $query->where(function ($q) use ($like, $op) {
+                    $q->where('name', $op, $like)->orWhere('username', $op, $like);
+                });
+            })
+            ->orderBy('name')
+            ->limit(200)
+            ->get(['id', 'name', 'username', 'profile_photo_path', 'is_verified']);
+
+        $myFollowing = $viewer ? $viewer->following()->pluck('users.id')->all() : [];
+        $myFollowers = $viewer ? $viewer->followers()->pluck('users.id')->all() : [];
+
+        $rows = $users->map(fn ($user) => [
+            'id' => $user->id,
+            'name' => $user->name,
+            'username' => $user->username,
+            'profile_photo_path' => $user->profile_photo_path,
+            'is_verified' => (bool) $user->is_verified,
+            'is_me' => $viewer && $viewer->id === $user->id,
+            'is_following' => in_array($user->id, $myFollowing),
+            'follows_me' => in_array($user->id, $myFollowers),
+        ])->values()->all();
+
+        return response()->json(['type' => $type, 'counts' => $counts, 'users' => $rows], 200);
     }
 }

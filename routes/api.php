@@ -70,6 +70,7 @@ Route::get('/videos/{id}/comments', [CommentController::class, 'index']);
 // whereNumber : évite que "/users/following" soit pris pour un identifiant
 Route::get('/users/{id}', [UserController::class, 'show'])->whereNumber('id');
 Route::get('/users/{id}/videos', [VideoController::class, 'userVideosById'])->whereNumber('id');
+Route::get('/users/{id}/connections', [UserController::class, 'connections'])->whereNumber('id');
 Route::get('/users/{id}/reposted-videos', [VideoController::class, 'repostedVideosById'])->whereNumber('id');
 // whereAlpha : évite que "/trending/hashtags" soit pris pour un identifiant
 Route::get('/hashtags/{tag}/videos', [DiscoverController::class, 'hashtagVideos'])->middleware('throttle:60,1');
