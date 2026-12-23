@@ -21,7 +21,8 @@ class MailSender
 
         try {
             $key = trim((string) env('BREVO_API_KEY'), " \t\n\r\0\x0B\"'");
-            if ($key) {
+            // Clé API Brevo = « xkeysib-… ». Une clé SMTP (« xsmtpsib-… ») ne marche pas avec l'API : on passe alors par le SMTP (port 2525).
+            if ($key && str_starts_with($key, 'xkeysib-')) {
                 $res = Http::timeout(15)->withHeaders(['api-key' => $key, 'accept' => 'application/json'])
                     ->post('https://api.brevo.com/v3/smtp/email', [
                         'sender' => ['name' => $fromName, 'email' => $fromAddress],

@@ -510,7 +510,15 @@ class AuthController extends Controller
         $user->save();
         $user->tokens()->delete();             // toutes les sessions ouvertes sont fermées
 
-        return response()->json(['message' => 'Mot de passe modifié. Tu peux te connecter.']);
+        // Connexion automatique juste après le changement
+        $token = $user->createToken('auth_token')->plainTextToken;
+
+        return response()->json([
+            'message' => 'Mot de passe modifié. Tu es connecté(e).',
+            'access_token' => $token,
+            'token_type' => 'Bearer',
+            'user' => $user,
+        ]);
     }
 
     // 8 chiffres du Burkina (le préfixe +226 / 00226 est retiré). Renvoie null si invalide.
