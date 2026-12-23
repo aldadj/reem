@@ -20,7 +20,7 @@ class MailSender
         $fromName = (string) (config('mail.from.name') ?: env('MAIL_FROM_NAME', 'REEM'));
 
         try {
-            $key = env('BREVO_API_KEY');
+            $key = trim((string) env('BREVO_API_KEY'), " \t\n\r\0\x0B\"'");
             if ($key) {
                 $res = Http::timeout(15)->withHeaders(['api-key' => $key, 'accept' => 'application/json'])
                     ->post('https://api.brevo.com/v3/smtp/email', [
@@ -31,7 +31,8 @@ class MailSender
                         'htmlContent' => '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5">' . nl2br(e($text)) . '</div>',
                     ]);
                 if ($res->failed()) {
-                    Log::error('Brevo : envoi refusé ' . $res->status() . ' ' . $res->body());
+                    Log::error('Brevo : envoi refusé ' . $res->status() . ' ' . $res->body()
+                        . ' [clé lue : ' . substr($key, 0, 9) . '… longueur ' . strlen($key) . ' ; expéditeur : ' . ($fromAddress ?: 'VIDE') . ']');
 
                     return false;
                 }
