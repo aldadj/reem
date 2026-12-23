@@ -472,11 +472,16 @@ class AuthController extends Controller
         }
 
         $ticket = Str::random(48); // faux ticket si le compte n'existe pas
-        if ($user) {
+        if (!$user) {
+            \Log::warning('REEM mot de passe oublié : aucun compte pour cet identifiant (' . (str_contains($id, '@') ? 'e-mail' : 'téléphone') . ')');
+        } else {
             $issued = AuthCodes::issue(strtolower($user->email), 'reset', [], $user->id);
             if ($issued['ok']) {
                 $ticket = $issued['ticket'];
-                MailSender::codeMail($user->email, 'Ton code de récupération REEM', 'Tu as demandé à réinitialiser ton mot de passe REEM.', $issued['code']);
+                $sent = MailSender::codeMail($user->email, 'Ton code de récupération REEM', 'Tu as demandé à réinitialiser ton mot de passe REEM.', $issued['code']);
+                \Log::warning('REEM mot de passe oublié : e-mail ' . ($sent ? 'envoyé à Brevo' : 'ÉCHEC (voir ligne Brevo/Envoi juste avant)') . ' pour le compte #' . $user->id);
+            } else {
+                \Log::warning('REEM mot de passe oublié : code non émis (' . ($issued['message'] ?? '?') . ')');
             }
         }
 
