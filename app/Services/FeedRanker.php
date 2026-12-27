@@ -26,14 +26,17 @@ class FeedRanker
         sort($ids);
         $key = 'feed:rank:stats:' . md5(implode(',', $ids));
 
-        return Cache::remember($key, 20, function () use ($ids) {
+        // On met en cache des tableaux simples (Laravel ne relit plus les objets stdClass du cache), puis on les remet en objets.
+        $rows = Cache::remember($key, 20, function () use ($ids) {
             $out = [];
             foreach (DB::table('video_stats')->whereIn('video_id', $ids)->get() as $r) {
-                $out[$r->video_id] = $r;
+                $out[$r->video_id] = (array) $r;
             }
 
             return $out;
         });
+
+        return array_map(fn ($r) => (object) $r, is_array($rows) ? $rows : []);
     }
 
     /** Qualité 0..1 d'une vidéo, ou null tant qu'elle n'a pas assez d'affichages. */
