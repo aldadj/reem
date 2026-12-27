@@ -172,7 +172,7 @@ class MediaStore
     {
         $out = tempnam(sys_get_temp_dir(), 'reemthumb_') . '.jpg';
         foreach (['0.4', '0'] as $at) {
-            [$code] = self::run([self::ffmpeg(), '-y', '-hide_banner', '-loglevel', 'error', '-ss', $at, '-i', $videoPath, '-frames:v', '1', '-vf', 'scale=720:-2', '-q:v', '4', $out], 90);
+            [$code] = self::run([self::ffmpeg(), '-nostdin', '-threads', '1', '-y', '-hide_banner', '-loglevel', 'error', '-ss', $at, '-i', $videoPath, '-frames:v', '1', '-vf', 'scale=540:-2', '-q:v', '5', $out], 90);
             if ($code === 0 && is_file($out) && filesize($out) > 0) {
                 return $out;
             }
@@ -217,11 +217,12 @@ class MediaStore
         $temp = null;
         $filter = $opt['filter'] ?? null;
         $needTrim = isset($opt['trim_end']) && (float) $opt['trim_end'] > 0;
-        $needFilter = $filter && isset(self::FILTERS[$filter]);
+        // Serveur gratuit (512 Mo) : pas de ré-encodage pour appliquer un filtre. Seule la découpe est faite, sans ré-encodage.
+        $needFilter = false;
 
         if ($needTrim || $needFilter) {
             $temp = tempnam(sys_get_temp_dir(), 'reemvid_') . '.mp4';
-            $cmd = [self::ffmpeg(), '-y', '-hide_banner', '-loglevel', 'error'];
+            $cmd = [self::ffmpeg(), '-nostdin', '-threads', '1', '-y', '-hide_banner', '-loglevel', 'error'];
             if ($needTrim) {
                 $cmd[] = '-ss';
                 $cmd[] = (string) round((float) ($opt['trim_start'] ?? 0), 2);
@@ -232,7 +233,7 @@ class MediaStore
             if ($needFilter) {
                 array_push($cmd, '-vf', self::FILTERS[$filter]);
             }
-            array_push($cmd, '-c:v', self::cfg('FFMPEG_VCODEC') ?: 'libx264', '-preset', 'veryfast', '-crf', '23', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', $temp);
+            array_push($cmd, '-c', 'copy', '-movflags', '+faststart', $temp);
             [$code, , $err] = self::run($cmd, 900);
             if ($code === 0 && is_file($temp) && filesize($temp) > 0) {
                 $source = $temp;
