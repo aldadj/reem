@@ -96,6 +96,9 @@ class AuthController extends Controller
     private function storeProfilePhoto($file): string
     {
         try {
+            if (\App\Services\MediaStore::enabled()) {
+                return \App\Services\MediaStore::upload($file->getRealPath(), 'reem/profiles', $file->getClientOriginalExtension() ?: 'jpg')['secure_url'];
+            }
             $cloudinary = new \Cloudinary\Cloudinary();
             $result = $cloudinary->uploadApi()->upload($file->getRealPath(), [
                 'resource_type' => 'image',

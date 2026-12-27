@@ -357,67 +357,77 @@ class VideoController extends Controller
             $visibility = $request->input('visibility', 'public');
 
             if ($request->hasFile('video') && $request->file('video')->isValid()) {
-                $cloudinary = new Cloudinary();
-
-$uploadOptions = [
-    'resource_type' => 'video',
-    'folder' => 'reem/videos',
-    // Version légère (720 px, H.264) préparée dès l'envoi : la lecture démarre vite.
-    // Doit rester identique à kReemVideoTransform côté application (lib/utils/video_url.dart).
-    'eager' => [[
-        'crop' => 'limit',
-        'format' => 'mp4',
-        'quality' => 'auto:eco',
-        'video_codec' => 'h264',
-        'width' => 720,
-    ]],
-    'eager_async' => true,
-];
-
-// Découpe côté serveur (web/ordinateur) : Cloudinary ne garde que la partie choisie
-if ($request->filled('trim_end')) {
-    $uploadOptions['transformation'] = [[
-        'start_offset' => round((float) $request->input('trim_start', 0), 2),
-        'end_offset' => round((float) $request->input('trim_end'), 2),
-    ]];
-}
-
-$uploadResult = $cloudinary->uploadApi()->upload(
-    $request->file('video')->getRealPath(),
-    $uploadOptions
-);
-
-$videoUrl = $uploadResult['secure_url'];
-
-// Filtre (web/ordinateur) : transformation Cloudinary appliquée à la lecture de la vidéo
-$filterTransformations = [
-    'vintage' => 'e_sepia:60/e_vignette:30',
-    'gray'    => 'e_grayscale',
-    'sepia'   => 'e_sepia:80',
-    'cold'    => 'e_colorize:25,co_rgb:3b82f6',
-    'warm'    => 'e_colorize:25,co_rgb:f97316',
-];
-$selectedFilter = $request->input('filter');
-if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
-    $videoUrl = str_replace(
-        '/video/upload/',
-        '/video/upload/' . $filterTransformations[$selectedFilter] . '/',
-        $videoUrl
-    );
-}
-                $thumbnailUrl = preg_replace(
-                    '/\/video\/upload\//',
-                    '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',
-                    $videoUrl
-                );
-                $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg', $thumbnailUrl);
-
-                if ($request->file('thumbnail')) {
-                    $thumbnailResult = $cloudinary->uploadApi()->upload(
-                        $request->file('thumbnail')->getRealPath(),
-                        ['resource_type' => 'image', 'folder' => 'reem/thumbnails']
+                if (\App\Services\MediaStore::enabled()) {
+                    // Stockage Backblaze B2 : découpe, filtre et miniature faits ici avec ffmpeg
+                    $videoFile = $request->file('video');
+                    $up = \App\Services\MediaStore::uploadVideo(
+                        $videoFile->getRealPath(),
+                        'reem/videos',
+                        $videoFile->getClientOriginalExtension() ?: 'mp4',
+                        [
+                            'trim_start' => $request->filled('trim_end') ? (float) $request->input('trim_start', 0) : null,
+                            'trim_end' => $request->filled('trim_end') ? (float) $request->input('trim_end') : null,
+                            'filter' => $request->input('filter'),
+                            'thumbnail' => $request->file('thumbnail') ? $request->file('thumbnail')->getRealPath() : null,
+                        ]
                     );
-                    $thumbnailUrl = $thumbnailResult['secure_url'];
+                    $videoUrl = $up['url'];
+                    $thumbnailUrl = $up['thumbnail'];
+                } else {
+                    $cloudinary = new Cloudinary();
+
+    $uploadOptions = [
+        'resource_type' => 'video',
+        'folder' => 'reem/videos',
+        // Aucune transformation préparée à l'envoi : le plan gratuit Cloudinary est limité en crédits.
+    ];
+
+    // Découpe côté serveur (web/ordinateur) : Cloudinary ne garde que la partie choisie
+    if ($request->filled('trim_end')) {
+        $uploadOptions['transformation'] = [[
+            'start_offset' => round((float) $request->input('trim_start', 0), 2),
+            'end_offset' => round((float) $request->input('trim_end'), 2),
+        ]];
+    }
+
+    $uploadResult = $cloudinary->uploadApi()->upload(
+        $request->file('video')->getRealPath(),
+        $uploadOptions
+    );
+
+    $videoUrl = $uploadResult['secure_url'];
+
+    // Filtre (web/ordinateur) : transformation Cloudinary appliquée à la lecture de la vidéo
+    $filterTransformations = [
+        'vintage' => 'e_sepia:60/e_vignette:30',
+        'gray'    => 'e_grayscale',
+        'sepia'   => 'e_sepia:80',
+        'cold'    => 'e_colorize:25,co_rgb:3b82f6',
+        'warm'    => 'e_colorize:25,co_rgb:f97316',
+    ];
+    $selectedFilter = $request->input('filter');
+    if ($selectedFilter && isset($filterTransformations[$selectedFilter])) {
+        $videoUrl = str_replace(
+            '/video/upload/',
+            '/video/upload/' . $filterTransformations[$selectedFilter] . '/',
+            $videoUrl
+        );
+    }
+                    $thumbnailUrl = preg_replace(
+                        '/\/video\/upload\//',
+                        '/video/upload/so_0,w_720,h_1280,c_fill,q_auto/',
+                        $videoUrl
+                    );
+                    $thumbnailUrl = preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg', $thumbnailUrl);
+
+                    if ($request->file('thumbnail')) {
+                        $thumbnailResult = $cloudinary->uploadApi()->upload(
+                            $request->file('thumbnail')->getRealPath(),
+                            ['resource_type' => 'image', 'folder' => 'reem/thumbnails']
+                        );
+                        $thumbnailUrl = $thumbnailResult['secure_url'];
+                    }
+
                 }
 
                 $videoTitle = $title ?: $caption ?: ($validatedData['description'] ?? 'Vidéo sans titre');

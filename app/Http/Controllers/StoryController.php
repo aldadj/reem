@@ -157,10 +157,13 @@ class StoryController extends Controller
             || in_array($extension, ['mp4', 'mov', 'webm'], true);
 
         try {
-            $upload = (new Cloudinary())->uploadApi()->upload($file->getRealPath(), [
-                'resource_type' => $isVideo ? 'video' : 'image',
-                'folder' => 'reem/stories',
-            ]);
+            $useB2 = \App\Services\MediaStore::enabled();
+            $upload = $useB2
+                ? \App\Services\MediaStore::upload($file->getRealPath(), 'reem/stories', $extension ?: ($isVideo ? 'mp4' : 'jpg'))
+                : (new Cloudinary())->uploadApi()->upload($file->getRealPath(), [
+                    'resource_type' => $isVideo ? 'video' : 'image',
+                    'folder' => 'reem/stories',
+                ]);
         } catch (\Throwable $e) {
             Log::error('Échec envoi story', ['error' => $e->getMessage()]);
 
@@ -169,7 +172,9 @@ class StoryController extends Controller
 
         $url = $upload['secure_url'];
         $thumbnail = null;
-        if ($isVideo) {
+        if ($isVideo && $useB2) {
+            $thumbnail = \App\Services\MediaStore::uploadThumbnailFor($file->getRealPath(), 'reem/thumbnails');
+        } elseif ($isVideo) {
             $thumbnail = preg_replace(
                 '/\.(mp4|mov|webm)$/i',
                 '.jpg',
@@ -364,6 +369,12 @@ class StoryController extends Controller
     public static function forgetMedia(Story $story): void
     {
         if (!$story->media_public_id) {
+            return;
+        }
+
+        if (\App\Services\MediaStore::enabled()) {
+            \App\Services\MediaStore::delete($story->media_public_id);
+
             return;
         }
 

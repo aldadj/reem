@@ -107,7 +107,10 @@ class SeriesController extends Controller
 
         $cover = null;
         if ($request->hasFile('cover')) {
-            $res = (new Cloudinary())->uploadApi()->upload($request->file('cover')->getRealPath(), ['resource_type' => 'image', 'folder' => 'reem/series']);
+            $coverFile = $request->file('cover');
+            $res = \App\Services\MediaStore::enabled()
+                ? \App\Services\MediaStore::upload($coverFile->getRealPath(), 'reem/series', $coverFile->getClientOriginalExtension() ?: 'jpg')
+                : (new Cloudinary())->uploadApi()->upload($coverFile->getRealPath(), ['resource_type' => 'image', 'folder' => 'reem/series']);
             $cover = $res['secure_url'];
         }
 
@@ -138,15 +141,26 @@ class SeriesController extends Controller
         ]);
 
         try {
-            $cloudinary = new Cloudinary();
-            $res = $cloudinary->uploadApi()->upload($request->file('video')->getRealPath(), [
-                'resource_type' => 'video',
-                'folder' => 'reem/series',
-            ]);
+            $videoFile = $request->file('video');
+            $useB2 = \App\Services\MediaStore::enabled();
+            if ($useB2) {
+                $res = \App\Services\MediaStore::upload($videoFile->getRealPath(), 'reem/series', $videoFile->getClientOriginalExtension() ?: 'mp4');
+                $res['duration'] = \App\Services\MediaStore::duration($videoFile->getRealPath());
+            } else {
+                $cloudinary = new Cloudinary();
+                $res = $cloudinary->uploadApi()->upload($videoFile->getRealPath(), [
+                    'resource_type' => 'video',
+                    'folder' => 'reem/series',
+                ]);
+            }
             $duration = (int) ceil((float) ($res['duration'] ?? 0));
             if ($duration > self::MAX_EPISODE_SECONDS + 1) {
                 try {
-                    $cloudinary->uploadApi()->destroy($res['public_id'], ['resource_type' => 'video']);
+                    if ($useB2) {
+                        \App\Services\MediaStore::delete($res['public_id']);
+                    } else {
+                        $cloudinary->uploadApi()->destroy($res['public_id'], ['resource_type' => 'video']);
+                    }
                 } catch (\Throwable $e) {
                 }
 
@@ -154,8 +168,10 @@ class SeriesController extends Controller
             }
 
             $url = $res['secure_url'];
-            $thumb = preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg',
-                str_replace('/video/upload/', '/video/upload/so_0,w_540,h_960,c_fill,q_auto/', $url));
+            $thumb = $useB2
+                ? \App\Services\MediaStore::uploadThumbnailFor($videoFile->getRealPath(), 'reem/thumbnails')
+                : preg_replace('/\.(mp4|mov|avi|mkv|webm)$/i', '.jpg',
+                    str_replace('/video/upload/', '/video/upload/so_0,w_540,h_960,c_fill,q_auto/', $url));
             $number = (int) $s->episodes()->max('number') + 1;
 
             $ep = SeriesEpisode::create([

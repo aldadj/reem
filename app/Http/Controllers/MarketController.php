@@ -102,8 +102,12 @@ class MarketController extends Controller
 
         $urls = [];
         try {
-            $cloud = new Cloudinary();
+            $cloud = \App\Services\MediaStore::enabled() ? null : new Cloudinary();
             foreach ($request->file('images') as $file) {
+                if ($cloud === null) {
+                    $urls[] = \App\Services\MediaStore::upload($file->getRealPath(), 'reem/products', $file->getClientOriginalExtension() ?: 'jpg')['secure_url'];
+                    continue;
+                }
                 $res = $cloud->uploadApi()->upload($file->getRealPath(), ['resource_type' => 'image', 'folder' => 'reem/products']);
                 $urls[] = $res['secure_url'];
             }

@@ -133,13 +133,16 @@ class ConversationController extends Controller
         })->firstOrFail();
 
         $data = $request->validate([
-            'audio' => 'required|file|mimes:wav,webm,weba,ogg,oga,opus,mp3,m4a,mp4,aac|max:10240',
+            'audio' => 'required|file|mimes:wav,webm,ogg|max:10240',
             'duration_seconds' => 'required|integer|min:1|max:120',
         ]);
-        $upload = (new Cloudinary())->uploadApi()->upload($request->file('audio')->getRealPath(), [
-            'resource_type' => 'video',
-            'folder' => 'reem/messages/voice',
-        ]);
+        $audio = $request->file('audio');
+        $upload = \App\Services\MediaStore::enabled()
+            ? \App\Services\MediaStore::upload($audio->getRealPath(), 'reem/messages/voice', $audio->getClientOriginalExtension() ?: 'webm')
+            : (new Cloudinary())->uploadApi()->upload($audio->getRealPath(), [
+                'resource_type' => 'video',
+                'folder' => 'reem/messages/voice',
+            ]);
 
         $message = Message::create([
             'conversation_id' => $conversation->id,
