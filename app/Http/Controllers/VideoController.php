@@ -325,6 +325,30 @@ class VideoController extends Controller
         return response()->json($videos, 200);
     }
 
+
+    /**
+     * POST /videos/upload-url : adresse signée pour envoyer un fichier directement à Backblaze.
+     * Corps : kind = video | thumbnail, ext = mp4, mov, jpg…
+     */
+    public function uploadUrl(Request $request)
+    {
+        if (!\App\Services\MediaStore::enabled()) {
+            return response()->json(['message' => 'Envoi direct indisponible.'], 400);
+        }
+        $data = $request->validate([
+            'kind' => 'required|in:video,thumbnail',
+            'ext' => 'required|string|in:mp4,mov,webm,mkv,avi,3gp,jpg,jpeg,png,webp',
+        ]);
+        $isVideo = $data['kind'] === 'video';
+        $key = \App\Services\MediaStore::newKey($isVideo ? 'reem/videos' : 'reem/thumbnails', (int) $request->user()->id, $data['ext']);
+
+        return response()->json([
+            'upload_url' => \App\Services\MediaStore::presignPut($key, 3600),
+            'key' => $key,
+            'content_type' => \App\Services\MediaStore::mime($data['ext']),
+        ]);
+    }
+
     // Upload d'une vidéo
     public function store(Request $request)
     {
@@ -334,7 +358,9 @@ class VideoController extends Controller
             }
 
             $validatedData = $request->validate([
-                'video' => 'required|file|mimes:mp4,mov,avi,mkv,webm|mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,application/octet-stream|max:102400',
+                'video_key' => 'nullable|string|max:200',
+                'thumbnail_key' => 'nullable|string|max:200',
+                'video' => 'required_without:video_key|nullable|file|mimes:mp4,mov,avi,mkv,webm|mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,application/octet-stream|max:102400',
                 'thumbnail' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
                 'title' => 'nullable|string|max:255',
                 'description' => 'nullable|string|max:2000',
@@ -356,8 +382,24 @@ class VideoController extends Controller
             $description = $request->input('description');
             $visibility = $request->input('visibility', 'public');
 
-            if ($request->hasFile('video') && $request->file('video')->isValid()) {
-                if (\App\Services\MediaStore::enabled()) {
+            if ($request->filled('video_key') || ($request->hasFile('video') && $request->file('video')->isValid())) {
+                if ($request->filled('video_key')) {
+                    // Envoi direct depuis l'application vers Backblaze : on vérifie seulement le fichier
+                    if (!\App\Services\MediaStore::enabled()) {
+                        return response()->json(['message' => 'Envoi direct indisponible.'], 400);
+                    }
+                    $uid = (int) $request->user()->id;
+                    $vKey = (string) $request->input('video_key');
+                    if (!str_starts_with($vKey, 'reem/videos/' . $uid . '/') || str_contains($vKey, '..') || !\App\Services\MediaStore::exists($vKey)) {
+                        return response()->json(['message' => 'Vidéo introuvable : réessaie l\'envoi.'], 422);
+                    }
+                    $videoUrl = \App\Services\MediaStore::publicUrl($vKey);
+                    $thumbnailUrl = null;
+                    $tKey = (string) $request->input('thumbnail_key', '');
+                    if ($tKey !== '' && str_starts_with($tKey, 'reem/thumbnails/' . $uid . '/') && !str_contains($tKey, '..')) {
+                        $thumbnailUrl = \App\Services\MediaStore::publicUrl($tKey);
+                    }
+                } elseif (\App\Services\MediaStore::enabled()) {
                     // Stockage Backblaze B2 : découpe, filtre et miniature faits ici avec ffmpeg
                     $videoFile = $request->file('video');
                     $up = \App\Services\MediaStore::uploadVideo(

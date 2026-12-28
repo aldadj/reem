@@ -111,6 +111,9 @@ Route::middleware('auth:sanctum')->group(function () {
         $request->user()->currentAccessToken()?->delete();
         return response()->json(['message' => 'Déconnexion effectuée.']);
     })->middleware('throttle:10,1');
+
+    Route::post('/videos/upload-url', [VideoController::class, 'uploadUrl']);
+    
     Route::delete('/comments/{id}', [CommentController::class, 'destroy'])->whereNumber('id');
     Route::delete('/messages/{id}', [ConversationController::class, 'destroyMessage'])->whereNumber('id');
     Route::post('/messages/{id}/reactions', [ConversationController::class, 'react'])->whereNumber('id');

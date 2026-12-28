@@ -53,6 +53,79 @@ class MediaStore
         };
     }
 
+
+    /** Clé d'envoi directe depuis l'application : dossier, utilisateur, mois, hasard. */
+    public static function newKey(string $folder, int $userId, string $ext): string
+    {
+        $ext = strtolower(preg_replace('/[^a-zA-Z0-9]/', '', $ext)) ?: 'bin';
+
+        return trim($folder, '/') . '/' . $userId . '/' . date('Ym') . '-' . Str::lower(Str::random(24)) . '.' . $ext;
+    }
+
+    public static function publicUrl(string $key): string
+    {
+        return self::cfg('B2_PUBLIC_URL') . '/' . $key;
+    }
+
+    public static function mime(string $ext): string
+    {
+        return self::mimeFor($ext);
+    }
+
+    /** Le fichier existe-t-il bien chez le stockage ? */
+    public static function exists(string $key): bool
+    {
+        try {
+            self::request('HEAD', $key, null, null);
+
+            return true;
+        } catch (\Throwable $e) {
+            return false;
+        }
+    }
+
+    /**
+     * Adresse signée (AWS Signature V4 dans l'URL) : l'application envoie le fichier directement
+     * au stockage avec un PUT, sans passer par le serveur (gratuit et petit).
+     */
+    public static function presignPut(string $key, int $expires = 3600): string
+    {
+        $host = preg_replace('#^https?://#', '', rtrim(self::cfg('B2_ENDPOINT'), '/'));
+        $region = preg_match('/^s3\.([a-z0-9\-]+)\./', $host, $m) ? $m[1] : 'us-west-004';
+        $bucket = self::cfg('B2_BUCKET');
+        $keyId = self::cfg('B2_KEY_ID');
+        $secret = self::cfg('B2_APP_KEY');
+
+        $amzDate = gmdate('Ymd\THis\Z');
+        $day = gmdate('Ymd');
+        $scope = $day . '/' . $region . '/s3/aws4_request';
+        $uri = '/' . $bucket . '/' . implode('/', array_map('rawurlencode', explode('/', $key)));
+
+        $query = [
+            'X-Amz-Algorithm' => 'AWS4-HMAC-SHA256',
+            'X-Amz-Credential' => $keyId . '/' . $scope,
+            'X-Amz-Date' => $amzDate,
+            'X-Amz-Expires' => (string) $expires,
+            'X-Amz-SignedHeaders' => 'host',
+        ];
+        ksort($query);
+        $pairs = [];
+        foreach ($query as $k => $v) {
+            $pairs[] = rawurlencode($k) . '=' . rawurlencode($v);
+        }
+        $canonicalQuery = implode('&', $pairs);
+
+        $canonical = "PUT\n" . $uri . "\n" . $canonicalQuery . "\nhost:" . $host . "\n\nhost\nUNSIGNED-PAYLOAD";
+        $toSign = "AWS4-HMAC-SHA256\n" . $amzDate . "\n" . $scope . "\n" . hash('sha256', $canonical);
+        $kDate = hash_hmac('sha256', $day, 'AWS4' . $secret, true);
+        $kRegion = hash_hmac('sha256', $region, $kDate, true);
+        $kService = hash_hmac('sha256', 's3', $kRegion, true);
+        $kSigning = hash_hmac('sha256', 'aws4_request', $kService, true);
+        $signature = hash_hmac('sha256', $toSign, $kSigning);
+
+        return 'https://' . $host . $uri . '?' . $canonicalQuery . '&X-Amz-Signature=' . $signature;
+    }
+
     /**
      * Envoie un fichier. Renvoie ['secure_url' => adresse publique, 'public_id' => clé].
      */
