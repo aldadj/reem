@@ -147,6 +147,80 @@ class MediaStore
         }
     }
 
+    /**
+     * Rend la vidéo lisible partout : si elle n'est pas en H.264 (8 bits), par exemple HEVC / H.265
+     * (téléphones Android récents) ou VP9, elle est convertie puis remplace le fichier au même endroit
+     * (même adresse, rien à changer dans la base). Les vidéos déjà en H.264 ne sont pas touchées.
+     * Réglage léger pour le serveur gratuit : 720p maximum, un seul thread.
+     * À lancer après l'envoi de la réponse (la publication n'attend pas).
+     */
+    public static function normalizeToH264(string $key): bool
+    {
+        if (!self::enabled()) {
+            return false;
+        }
+        @set_time_limit(0);
+        @ignore_user_abort(true);
+        $url = self::publicUrl($key);
+        $in = null;
+        $out = null;
+        try {
+            [$code, $json] = self::run([self::ffprobe(), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt', '-of', 'json', $url], 90);
+            if ($code !== 0) {
+                Log::warning('Conversion vidéo : lecture du format impossible pour ' . $key);
+
+                return false;
+            }
+            $info = json_decode($json, true);
+            $stream = $info['streams'][0] ?? null;
+            if (!$stream) {
+                return false;
+            }
+            $codec = (string) ($stream['codec_name'] ?? '');
+            $pix = (string) ($stream['pix_fmt'] ?? '');
+            if ($codec === 'h264' && $pix === 'yuv420p') {
+                return false; // déjà compatible
+            }
+
+            $in = tempnam(sys_get_temp_dir(), 'reemsrc_');
+            $res = (new Client())->request('GET', $url, ['sink' => $in, 'timeout' => 300, 'connect_timeout' => 20, 'http_errors' => false]);
+            if ($res->getStatusCode() !== 200 || !is_file($in) || filesize($in) === 0) {
+                return false;
+            }
+            $out = tempnam(sys_get_temp_dir(), 'reemh264_') . '.mp4';
+            [$c, , $err] = self::run([
+                self::ffmpeg(), '-nostdin', '-threads', '1', '-y', '-hide_banner', '-loglevel', 'error',
+                '-i', $in,
+                '-map', '0:v:0', '-map', '0:a:0?',
+                '-vf', 'scale=-2:min(720\\,ih),format=yuv420p',
+                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-profile:v', 'main',
+                '-x264-params', 'rc-lookahead=8:ref=2',
+                '-c:a', 'aac', '-b:a', '128k',
+                '-movflags', '+faststart',
+                $out,
+            ], 1500);
+            if ($c !== 0 || !is_file($out) || filesize($out) === 0) {
+                Log::warning('Conversion vidéo H.264 échouée pour ' . $key . ' : ' . mb_substr((string) $err, 0, 300));
+
+                return false;
+            }
+            self::request('PUT', $key, $out, 'video/mp4');
+            Log::info('Conversion vidéo : ' . $key . ' converti (' . $codec . '/' . $pix . ' -> h264).');
+
+            return true;
+        } catch (\Throwable $e) {
+            Log::warning('Conversion vidéo impossible pour ' . $key . ' : ' . $e->getMessage());
+
+            return false;
+        } finally {
+            foreach ([$in, $out] as $f) {
+                if ($f && is_file($f)) {
+                    @unlink($f);
+                }
+            }
+        }
+    }
+
     /** Requête S3 signée (AWS Signature V4), sans bibliothèque supplémentaire. */
     private static function request(string $method, string $key, ?string $file, ?string $contentType): void
     {

@@ -382,6 +382,7 @@ class VideoController extends Controller
             $description = $request->input('description');
             $visibility = $request->input('visibility', 'public');
 
+            $videoKey = null; // clé Backblaze de la vidéo (pour la conversion H.264 après la réponse)
             if ($request->filled('video_key') || ($request->hasFile('video') && $request->file('video')->isValid())) {
                 if ($request->filled('video_key')) {
                     // Envoi direct depuis l'application vers Backblaze : on vérifie seulement le fichier
@@ -394,6 +395,7 @@ class VideoController extends Controller
                         return response()->json(['message' => 'Vidéo introuvable : réessaie l\'envoi.'], 422);
                     }
                     $videoUrl = \App\Services\MediaStore::publicUrl($vKey);
+                    $videoKey = $vKey;
                     $thumbnailUrl = null;
                     $tKey = (string) $request->input('thumbnail_key', '');
                     if ($tKey !== '' && str_starts_with($tKey, 'reem/thumbnails/' . $uid . '/') && !str_contains($tKey, '..')) {
@@ -414,6 +416,7 @@ class VideoController extends Controller
                         ]
                     );
                     $videoUrl = $up['url'];
+                    $videoKey = $up['key'] ?? null;
                     $thumbnailUrl = $up['thumbnail'];
                 } else {
                     $cloudinary = new Cloudinary();
@@ -498,10 +501,21 @@ class VideoController extends Controller
                     Log::warning('Video publish points failed: ' . $e->getMessage());
                 }
 
-                return response()->json([
+                $response = response()->json([
                     'message' => 'Vidéo publiée avec succès !',
                     'video' => $video
                 ], 201);
+
+                // Compatibilité : conversion en H.264 si besoin, APRÈS l'envoi de la réponse (la publication n'attend pas)
+                if ($videoKey && \App\Services\MediaStore::enabled()) {
+                    $response->headers->set('Content-Length', (string) strlen((string) $response->getContent()));
+                    $response->headers->set('Connection', 'close');
+                    dispatch(function () use ($videoKey) {
+                        \App\Services\MediaStore::normalizeToH264($videoKey);
+                    })->afterResponse();
+                }
+
+                return $response;
             }
 
             return response()->json(['message' => 'Fichier vidéo introuvable'], 400);
