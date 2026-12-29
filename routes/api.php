@@ -203,6 +203,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', function (Request $request) { return $request->user(); });
     Route::post('/user/profile-photo', [AuthController::class, 'updateProfile']);
     Route::put('/user/info', [AuthController::class, 'updateProfileInfo']);
+    Route::post('/user/cover-photo', [AuthController::class, 'updateCover']);
+    Route::delete('/user/cover-photo', [AuthController::class, 'deleteCover']);
     Route::delete('/user/photo', [AuthController::class, 'deleteProfilePhoto']);
     Route::put('/user/password', [AuthController::class, 'changePassword']);
     Route::delete('/user', [AuthController::class, 'deleteAccount']);

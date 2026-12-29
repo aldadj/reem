@@ -140,6 +140,29 @@ class AuthController extends Controller
         ]);
     }
 
+    // Photo de couverture du profil
+    public function updateCover(Request $request)
+    {
+        $request->validate(['cover_photo' => 'required|image|max:5120']);
+
+        $user = $request->user();
+        $this->forgetLocalPhoto($user->cover_photo_path);
+        $user->cover_photo_path = $this->storeProfilePhoto($request->file('cover_photo'));
+        $user->save();
+
+        return response()->json(['message' => 'Couverture mise à jour', 'user' => $user]);
+    }
+
+    public function deleteCover(Request $request)
+    {
+        $user = $request->user();
+        $this->forgetLocalPhoto($user->cover_photo_path);
+        $user->cover_photo_path = null;
+        $user->save();
+
+        return response()->json(['message' => 'Couverture supprimée', 'user' => $user]);
+    }
+
     // Suppression de la photo de profil
     public function deleteProfilePhoto(Request $request)
     {

@@ -48,6 +48,7 @@ class UserController extends Controller
             'bio' => $user->bio,
             'website' => $user->website,
             'profile_photo_path' => $user->profile_photo_path,
+            'cover_photo_path' => $user->cover_photo_path,
             'videos_count' => $user->videos()->count(),
             'followers_count' => $user->followers()->count(),
             'following_count' => $user->following()->count(),

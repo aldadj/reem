@@ -25,6 +25,7 @@ class User extends Authenticatable
         'email',
         'password',
         'profile_photo_path',
+        'cover_photo_path',
         'username',
         'bio',
         'website',
