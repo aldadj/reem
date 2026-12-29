@@ -103,6 +103,7 @@ class ComposeController extends Controller
                 'mute' => !empty($spec['mute']),
                 'original_volume' => $spec['original_volume'] ?? 1,
                 'music_volume' => $spec['music_volume'] ?? 1,
+                'music_start_ms' => $spec['music_start_ms'] ?? 0,
                 'crop_fill' => !empty($spec['crop_fill']),
                 'zoom' => $spec['zoom'] ?? 1,
                 'pan_x' => $spec['pan_x'] ?? 0,
