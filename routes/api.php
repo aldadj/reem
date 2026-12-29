@@ -229,6 +229,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/compose', [ComposeController::class, 'compose'])->middleware('throttle:10,1');
     Route::post('/videos', [VideoController::class, 'store'])->middleware('throttle:10,60');
     Route::delete('/videos/{id}', [VideoController::class, 'destroy']);
+    Route::get('/drafts', [VideoController::class, 'drafts']);
+    Route::post('/drafts/{id}/publish', [VideoController::class, 'publishDraft'])->whereNumber('id');
     Route::post('/videos/{id}/like', [VideoController::class, 'toggleLike'])->middleware('throttle:60,1');
     Route::post('/videos/{id}/pin', [VideoController::class, 'togglePin']);
     Route::post('/videos/{id}/report', [VideoController::class, 'report'])->middleware('throttle:20,1');

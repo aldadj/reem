@@ -485,6 +485,7 @@ class VideoController extends Controller
                     'video_path' => $videoUrl,
                     'thumbnail_path' => $thumbnailUrl,
                     'visibility' => $visibility,
+                    'is_draft' => $request->boolean('is_draft'),
                 ] + ($music ? $musicService->videoFields($music) : []));
 
                 if ($music) {
@@ -496,7 +497,9 @@ class VideoController extends Controller
                 }
 
                 try {
-                    app(PointService::class)->addPoints($request->user(), PointService::ACTION_PUBLISH, "Publication de : " . ($video->title ?: 'nouvelle vidéo'));
+                    if (!$request->boolean('is_draft')) {
+                        app(PointService::class)->addPoints($request->user(), PointService::ACTION_PUBLISH, "Publication de : " . ($video->title ?: 'nouvelle vidéo'));
+                    }
                 } catch (\Throwable $e) {
                     Log::warning('Video publish points failed: ' . $e->getMessage());
                 }
@@ -880,9 +883,34 @@ public function testVideoStorage()
 }
 
 //supression de video
+    /** Brouillons du membre connecté. */
+    public function drafts(Request $request)
+    {
+        return response()->json([
+            'data' => Video::withoutGlobalScope('published')->with('user')
+                ->where('user_id', $request->user()->id)->where('is_draft', true)
+                ->latest()->get(),
+        ]);
+    }
+
+    public function publishDraft(Request $request, int $id)
+    {
+        $video = Video::withoutGlobalScope('published')
+            ->where('user_id', $request->user()->id)->where('is_draft', true)->findOrFail($id);
+        $video->forceFill(['is_draft' => false, 'visibility' => 'public', 'created_at' => now()])->save();
+
+        try {
+            app(PointService::class)->addPoints($request->user(), PointService::ACTION_PUBLISH, "Publication de : " . ($video->title ?: 'nouvelle vidéo'));
+        } catch (\Throwable $e) {
+            Log::warning('Video publish points failed: ' . $e->getMessage());
+        }
+
+        return response()->json(['message' => 'Vidéo publiée', 'video' => $video]);
+    }
+
     public function destroy(Request $request, int $id)
     {
-        $video = Video::findOrFail($id);
+        $video = Video::withoutGlobalScope('published')->findOrFail($id);
 
         if ($request->user()->id !== $video->user_id) {
             return response()->json(['message' => 'Non autorisé'], 403);
