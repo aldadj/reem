@@ -13,7 +13,7 @@ class RewriteMediaUrls
     {
         $response = $next($request);
         $proxy = rtrim((string) env('MEDIA_PROXY_URL', ''), '/');
-        $origin = rtrim((string) env('B2_PUBLIC_URL', ''), '/');
+        $origin = rtrim((string) env('OLD_MEDIA_URL', env('B2_PUBLIC_URL', '')), '/');
 
         if ($proxy !== '' && $origin !== '' && $response instanceof JsonResponse) {
             $escape = fn (string $url) => str_replace('/', '\\/', $url);

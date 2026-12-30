@@ -91,7 +91,7 @@ class MediaStore
     public static function presignPut(string $key, int $expires = 3600): string
     {
         $host = preg_replace('#^https?://#', '', rtrim(self::cfg('B2_ENDPOINT'), '/'));
-        $region = preg_match('/^s3\.([a-z0-9\-]+)\./', $host, $m) ? $m[1] : 'us-west-004';
+        $region = preg_match('/^s3\.([a-z0-9\-]+)\./', $host, $m) ? $m[1] : (str_contains($host, 'r2.cloudflarestorage.com') ? 'auto' : 'us-west-004');
         $bucket = self::cfg('B2_BUCKET');
         $keyId = self::cfg('B2_KEY_ID');
         $secret = self::cfg('B2_APP_KEY');
@@ -226,7 +226,7 @@ class MediaStore
     {
         $host = self::cfg('B2_ENDPOINT');
         $host = preg_replace('#^https?://#', '', rtrim($host, '/'));
-        $region = preg_match('/^s3\.([a-z0-9\-]+)\./', $host, $m) ? $m[1] : 'us-west-004';
+        $region = preg_match('/^s3\.([a-z0-9\-]+)\./', $host, $m) ? $m[1] : (str_contains($host, 'r2.cloudflarestorage.com') ? 'auto' : 'us-west-004');
         $bucket = self::cfg('B2_BUCKET');
         $keyId = self::cfg('B2_KEY_ID');
         $secret = self::cfg('B2_APP_KEY');
