@@ -165,7 +165,7 @@ class MediaStore
         $in = null;
         $out = null;
         try {
-            [$code, $json] = self::run([self::ffprobe(), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt', '-of', 'json', $url], 90);
+            [$code, $json] = self::run([self::ffprobe(), '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,pix_fmt,width,height:format=bit_rate', '-of', 'json', $url], 90);
             if ($code !== 0) {
                 Log::warning('Conversion vidéo : lecture du format impossible pour ' . $key);
 
@@ -178,8 +178,12 @@ class MediaStore
             }
             $codec = (string) ($stream['codec_name'] ?? '');
             $pix = (string) ($stream['pix_fmt'] ?? '');
-            if ($codec === 'h264' && $pix === 'yuv420p') {
-                return false; // déjà compatible
+            $compatible = $codec === 'h264' && $pix === 'yuv420p';
+            // Trop lourde pour un petit forfait : plus de 720p, ou plus de 2,2 Mbit/s
+            $heavy = min((int) ($stream['width'] ?? 0), (int) ($stream['height'] ?? 0)) > 720
+                || (int) ($info['format']['bit_rate'] ?? 0) > 2200000;
+            if ($compatible && !$heavy) {
+                return false; // déjà compatible et légère
             }
 
             $in = tempnam(sys_get_temp_dir(), 'reemsrc_');
@@ -192,8 +196,9 @@ class MediaStore
                 self::ffmpeg(), '-nostdin', '-threads', '1', '-y', '-hide_banner', '-loglevel', 'error',
                 '-i', $in,
                 '-map', '0:v:0', '-map', '0:a:0?',
-                '-vf', 'scale=-2:min(720\\,ih),format=yuv420p',
-                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-profile:v', 'main',
+                // 720 px sur le petit côté (les vidéos verticales restent nettes)
+                '-vf', 'scale=if(gt(iw\\,ih)\\,-2\\,min(720\\,iw)):if(gt(iw\\,ih)\\,min(720\\,ih)\\,-2),format=yuv420p',
+                '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '27', '-maxrate', '1800k', '-bufsize', '3600k', '-profile:v', 'main',
                 '-x264-params', 'rc-lookahead=8:ref=2',
                 '-c:a', 'aac', '-b:a', '128k',
                 '-movflags', '+faststart',
@@ -202,6 +207,10 @@ class MediaStore
             if ($c !== 0 || !is_file($out) || filesize($out) === 0) {
                 Log::warning('Conversion vidéo H.264 échouée pour ' . $key . ' : ' . mb_substr((string) $err, 0, 300));
 
+                return false;
+            }
+            // Une vidéo déjà lisible n'est remplacée que si le résultat est vraiment plus léger
+            if ($compatible && filesize($out) > filesize($in) * 0.85) {
                 return false;
             }
             self::request('PUT', $key, $out, 'video/mp4');
