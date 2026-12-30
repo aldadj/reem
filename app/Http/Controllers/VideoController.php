@@ -299,15 +299,14 @@ class VideoController extends Controller
         $followingIds = $user->following()->pluck('users.id');
         $friendIds = $followingIds->intersect($user->followers()->pluck('users.id'))->values();
 
-        // Suivis = les personnes que JE suis et qui ne me suivent PAS en retour
-        // (celles qui me suivent aussi sont dans « Amis »)
-        $onlyFollowingIds = $followingIds->diff($friendIds)->values();
-
+        // Suivis = toutes les personnes que je suis, qu'elles me suivent en retour ou non.
+        // Les vidéos « amis » ne sont visibles que si le suivi est réciproque.
         $query = Video::with('user')
             ->withCount(['likes', 'comments', 'reposts'])
-            ->whereIn('user_id', $onlyFollowingIds)
-            ->where(function ($visibility) {
-                $visibility->whereNull('visibility')->orWhere('visibility', 'public');
+            ->whereIn('user_id', $followingIds)
+            ->where(function ($visibility) use ($friendIds) {
+                $visibility->whereNull('visibility')->orWhere('visibility', 'public')
+                    ->orWhere(fn ($q) => $q->where('visibility', 'friends')->whereIn('user_id', $friendIds));
             })
             ->orderByDesc('created_at');
 
