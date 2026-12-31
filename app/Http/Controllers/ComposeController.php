@@ -112,6 +112,21 @@ class ComposeController extends Controller
                 'look' => is_array($spec['look'] ?? null) ? $spec['look'] : [],
             ], $musicPath, $output);
 
+            // Textes et stickers : image transparente incrustée dans la vidéo
+            if ($request->hasFile('overlay')) {
+                $request->file('overlay')->move($dir, 'overlay.png');
+                $final = $dir . '/final.mp4';
+                $done = \Illuminate\Support\Facades\Process::timeout(900)->run([
+                    env('FFMPEG_PATH', 'ffmpeg'), '-nostdin', '-y', '-i', $output, '-i', $dir . '/overlay.png',
+                    '-filter_complex', '[1:v]scale=720:1280[o];[0:v][o]overlay=0:0',
+                    '-threads', '1', '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'copy', $final,
+                ]);
+                if (!$done->successful()) {
+                    throw new \RuntimeException('Incrustation : ' . $done->errorOutput());
+                }
+                $output = $final;
+            }
+
             // On lit le résultat puis on nettoie tout le dossier
             $bytes = file_get_contents($output);
 

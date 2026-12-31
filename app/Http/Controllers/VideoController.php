@@ -486,6 +486,11 @@ class VideoController extends Controller
                     'visibility' => $visibility,
                     'is_draft' => $request->boolean('is_draft'),
                 ] + ($music ? $musicService->videoFields($music) : []));
+            // Brouillon retravaillé : la nouvelle version remplace l’ancienne
+            if ($request->filled('replace_draft_id')) {
+                Video::withoutGlobalScope('published')->where('user_id', $request->user()->id)
+                    ->where('is_draft', true)->whereKey((int) $request->input('replace_draft_id'))->delete();
+            }
 
                 if ($music) {
                     try {
@@ -533,6 +538,7 @@ class VideoController extends Controller
                 'error' => $e->getMessage(),
                 'trace' => $e->getTraceAsString()
             ]);
+
 
             return response()->json([
                 'message' => 'Erreur serveur: ' . $e->getMessage(),
