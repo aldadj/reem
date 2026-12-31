@@ -101,6 +101,7 @@ class ComposeController extends Controller
 
             $composer->compose($clips, [
                 'mute' => !empty($spec['mute']),
+                'voice' => is_string($spec['voice'] ?? null) ? $spec['voice'] : '',
                 'original_volume' => $spec['original_volume'] ?? 1,
                 'music_volume' => $spec['music_volume'] ?? 1,
                 'music_start_ms' => $spec['music_start_ms'] ?? 0,

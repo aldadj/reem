@@ -59,6 +59,16 @@ class VideoComposer
         if ($musicPath === null && $originalVolume < 1.0) {
             $audioFormat .= ',volume=' . number_format($originalVolume, 3, '.', '');
         }
+        // Effet de voix : appliqué au son d'origine seulement, pas à la musique
+        $voices = [
+            'baby' => 'asetrate=61740,aresample=44100,atempo=0.714286',
+            'deep' => 'asetrate=33075,aresample=44100,atempo=1.333333',
+            'robot' => "afftfilt=real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75",
+            'echo' => 'aecho=0.8:0.85:120:0.4',
+        ];
+        if (isset($voices[$options['voice'] ?? ''])) {
+            $audioFormat .= ',' . $voices[$options['voice']];
+        }
         $silence = 'anullsrc=r=44100:cl=stereo';
 
         $tmpDir = dirname($outputPath);

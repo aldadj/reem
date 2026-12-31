@@ -273,3 +273,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user/points/history', [UserPointController::class, 'history']);
 
 });
+
+// Défi de la semaine
+Route::get('/challenge', [\App\Http\Controllers\ChallengeController::class, 'show']);
+
+// Invités des lives
+Route::middleware('auth:sanctum')->prefix('lives/{id}/guests')->whereNumber('id')->group(function () {
+    Route::get('/', [\App\Http\Controllers\LiveGuestController::class, 'index']);
+    Route::post('/', [\App\Http\Controllers\LiveGuestController::class, 'ask']);
+    Route::post('/{userId}', [\App\Http\Controllers\LiveGuestController::class, 'accept'])->whereNumber('userId');
+    Route::delete('/{userId}', [\App\Http\Controllers\LiveGuestController::class, 'remove'])->whereNumber('userId');
+});
