@@ -284,3 +284,11 @@ Route::middleware('auth:sanctum')->prefix('lives/{id}/guests')->whereNumber('id'
     Route::post('/{userId}', [\App\Http\Controllers\LiveGuestController::class, 'accept'])->whereNumber('userId');
     Route::delete('/{userId}', [\App\Http\Controllers\LiveGuestController::class, 'remove'])->whereNumber('userId');
 });
+
+// Commentaires vocaux
+Route::post('/videos/{id}/voice-comments', [\App\Http\Controllers\VoiceCommentController::class, 'store'])
+    ->middleware('auth:sanctum')->whereNumber('id');
+
+// Duo
+Route::post('/videos/{id}/duo', [\App\Http\Controllers\DuoController::class, 'store'])
+    ->middleware('auth:sanctum')->whereNumber('id');

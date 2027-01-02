@@ -486,6 +486,10 @@ class VideoController extends Controller
                     'visibility' => $visibility,
                     'is_draft' => $request->boolean('is_draft'),
                 ] + ($music ? $musicService->videoFields($music) : []));
+            if (!$request->boolean('is_draft') && in_array($visibility, ['public', null], true)) {
+                \App\Services\FollowerNotifier::send($request->user(), 'new_video', 'video', $video->id, "{$request->user()->name} a publié une nouvelle vidéo", 3);
+            }
+
             // Brouillon retravaillé : la nouvelle version remplace l’ancienne
             if ($request->filled('replace_draft_id')) {
                 Video::withoutGlobalScope('published')->where('user_id', $request->user()->id)
@@ -909,6 +913,8 @@ public function testVideoStorage()
         } catch (\Throwable $e) {
             Log::warning('Video publish points failed: ' . $e->getMessage());
         }
+
+        \App\Services\FollowerNotifier::send($request->user(), 'new_video', 'video', $video->id, "{$request->user()->name} a publié une nouvelle vidéo", 3);
 
         return response()->json(['message' => 'Vidéo publiée', 'video' => $video]);
     }

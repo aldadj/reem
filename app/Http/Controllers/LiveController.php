@@ -57,6 +57,7 @@ class LiveController extends Controller
             'last_ping_at' => now(),
         ]);
         $live->load('user:id,name,profile_photo_path');
+        \App\Services\FollowerNotifier::send($user, 'live', 'live', $live->id, "🔴 {$user->name} est en direct", 1);
 
         return response()->json([
             'live' => $this->present($live),
